@@ -1,5 +1,4 @@
-/target/
-/agent/target/
+target/
 *.pdb
 *.log
 .DS_Store
