@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use er_protocol::{
-    ActionCommand, AgentRequest, AgentResponse, FeatureCapability, FeatureId, FeatureValue,
+    ActionCommand, HookRequest, HookResponse, FeatureCapability, FeatureId, FeatureValue,
     PIPE_NAME, TelemetrySnapshot, ids, read_frame, write_frame,
 };
 use windows_sys::Win32::Foundation::{
@@ -121,10 +121,10 @@ fn load_initial_snapshot() -> TelemetrySnapshot {
         snap.player_speed = 1.0;
         snap.buff_duration_mult = 1.0;
         snap.light_mode = 0;
-        println!("[fake_agent] loaded fixture {}", fixture.display());
+        println!("[fake_hook] loaded fixture {}", fixture.display());
         return snap;
     }
-    println!("[fake_agent] using default mock telemetry");
+    println!("[fake_hook] using default mock telemetry");
     TelemetrySnapshot {
         in_world: true,
         hp: 1900,
@@ -205,24 +205,24 @@ fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
 }
 
 fn handle(
-    req: AgentRequest,
+    req: HookRequest,
     toggles: &mut HashSet<FeatureId>,
     snap: &mut TelemetrySnapshot,
     defeated: &mut HashSet<u32>,
-) -> AgentResponse {
+) -> HookResponse {
     match req {
-        AgentRequest::Ping => AgentResponse::Pong,
-        AgentRequest::GetCapabilities => AgentResponse::Capabilities(capabilities()),
-        AgentRequest::GetTelemetry => {
+        HookRequest::Ping => HookResponse::Pong,
+        HookRequest::GetCapabilities => HookResponse::Capabilities(capabilities()),
+        HookRequest::GetTelemetry => {
             snap.active_toggles = toggles.iter().copied().collect();
-            AgentResponse::Telemetry(snap.clone())
+            HookResponse::Telemetry(snap.clone())
         }
-        AgentRequest::QueryEventFlags(flags) => {
+        HookRequest::QueryEventFlags(flags) => {
             let res = flags.into_iter().map(|f| (f, defeated.contains(&f))).collect();
-            AgentResponse::EventFlags(res)
+            HookResponse::EventFlags(res)
         }
-        AgentRequest::DumpBonfires => AgentResponse::Bonfires(Vec::new()),
-        AgentRequest::FetchLocalizedNames(req_ids) => {
+        HookRequest::DumpBonfires => HookResponse::Bonfires(Vec::new()),
+        HookRequest::FetchLocalizedNames(req_ids) => {
             let pairs = req_ids
                 .into_iter()
                 .filter_map(|id| match id {
@@ -231,40 +231,40 @@ fn handle(
                     _ => None,
                 })
                 .collect();
-            AgentResponse::LocalizedNames(pairs)
+            HookResponse::LocalizedNames(pairs)
         }
-        AgentRequest::SetFeature { id, value } => match (id, value) {
+        HookRequest::SetFeature { id, value } => match (id, value) {
             (ids::PLAYER_SPEED, FeatureValue::Float(s)) => {
                 snap.player_speed = s.clamp(0.5, 4.0);
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::LIGHT_MODE, FeatureValue::Int(m)) => {
                 snap.light_mode = m.clamp(0, 3) as u8;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::BUFF_DURATION_MULT, FeatureValue::Float(m)) => {
                 snap.buff_duration_mult = if m <= 0.01 { 0.0 } else { m.clamp(1.0, 10.0) };
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::OUTGOING_DAMAGE_MULT, FeatureValue::Float(m)) => {
                 snap.damage_out_mult = m.clamp(0.0, 100.0);
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::INCOMING_DAMAGE_MULT, FeatureValue::Float(m)) => {
                 snap.damage_in_mult = m.clamp(0.0, 100.0);
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::RUNES, FeatureValue::Int(v)) => {
                 snap.runes = v.clamp(0, 999_999_999) as u32;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::SCADUTREE_BLESSING, FeatureValue::Int(v)) => {
                 snap.scadutree_blessing = v.clamp(0, 20) as u8;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (ids::SPIRIT_ASH_BLESSING, FeatureValue::Int(v)) => {
                 snap.spirit_ash_blessing = v.clamp(0, 10) as u8;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             (fid, FeatureValue::Bool(on)) => {
                 if on {
@@ -272,31 +272,31 @@ fn handle(
                 } else {
                     toggles.remove(&fid);
                 }
-                AgentResponse::Ack
+                HookResponse::Ack
             }
-            _ => AgentResponse::Ack,
+            _ => HookResponse::Ack,
         },
-        AgentRequest::RunAction(cmd) => match cmd {
+        HookRequest::RunAction(cmd) => match cmd {
             ActionCommand::SetTime { hour, minute } => {
                 snap.time_hour = hour % 24;
                 snap.time_minute = minute % 60;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::AdvanceTimeHours(h) => {
                 snap.time_hour = (snap.time_hour + h) % 24;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::WarpCoords { pos } => {
                 snap.pos = pos;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::WarpBlock(target) => {
                 snap.block_id = target.block_id as i32;
                 snap.pos = target.pos;
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::ApplySpEffect { .. } | ActionCommand::RemoveSpEffect { .. } => {
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::ResetEventFlags { flags, .. } => {
                 for (flag_id, val) in flags {
@@ -306,15 +306,15 @@ fn handle(
                         defeated.remove(&flag_id);
                     }
                 }
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::RollbackAll => {
                 rollback(toggles, snap);
-                AgentResponse::Ack
+                HookResponse::Ack
             }
             ActionCommand::UnlockMap { .. }
             | ActionCommand::UnlockGrace { .. }
-            | ActionCommand::ItemGib { .. } => AgentResponse::Ack,
+            | ActionCommand::ItemGib { .. } => HookResponse::Ack,
         },
     }
 }
@@ -325,23 +325,23 @@ fn main() {
     let mut toggles = HashSet::new();
     let mut defeated = HashSet::from([10000800u32, 15000800u32]); // Godrick & Malenia mock defeated
 
-    println!("[fake_agent] listening on {PIPE_NAME} (once={once})");
+    println!("[fake_hook] listening on {PIPE_NAME} (once={once})");
     loop {
         let mut pipe = match PipeHandle::create_and_wait(PIPE_NAME) {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("[fake_agent] pipe error: {e}");
+                eprintln!("[fake_hook] pipe error: {e}");
                 break;
             }
         };
-        while let Ok(req) = read_frame::<_, AgentRequest>(&mut pipe) {
+        while let Ok(req) = read_frame::<_, HookRequest>(&mut pipe) {
             let resp = handle(req, &mut toggles, &mut snap, &mut defeated);
             if write_frame(&mut pipe, &resp).is_err() {
                 break;
             }
         }
         rollback(&mut toggles, &mut snap);
-        println!("[fake_agent] client disconnected; temporary state rolled back");
+        println!("[fake_hook] client disconnected; temporary state rolled back");
         if once {
             break;
         }

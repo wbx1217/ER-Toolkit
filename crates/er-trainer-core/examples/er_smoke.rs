@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use er_protocol::{
-    ActionCommand, AgentRequest, AgentResponse, BlockWarpTarget, FeatureValue, ids,
+    ActionCommand, HookRequest, HookResponse, BlockWarpTarget, FeatureValue, ids,
 };
 use er_trainer_core::{NamedPipeTransport, NoopSaveAdapter, TrainerService, TrainerTransport};
 
@@ -21,14 +21,14 @@ fn main() -> ExitCode {
     if !transport.try_connect() {
         return fail(
             "connect",
-            "cannot open named pipe; start the game via me3 or run fake_agent first",
+            "cannot open named pipe; start the game via me3 or run fake_hook first",
         );
     }
     let service = TrainerService::new(transport, NoopSaveAdapter);
 
     if std::env::args().any(|a| a == "--dump-bonfires") {
-        match service.transport().send(AgentRequest::DumpBonfires) {
-            Ok(AgentResponse::Bonfires(rows)) => {
+        match service.transport().send(HookRequest::DumpBonfires) {
+            Ok(HookResponse::Bonfires(rows)) => {
                 let path = Path::new("docs/test-fixtures/bonfires-2.7.2.0.json");
                 if let Some(parent) = path.parent() {
                     let _ = fs::create_dir_all(parent);
@@ -52,14 +52,14 @@ fn main() -> ExitCode {
     }
 
     // 1. Ping
-    match service.transport().send(AgentRequest::Ping) {
-        Ok(AgentResponse::Pong) => pass("ping", "Pong"),
+    match service.transport().send(HookRequest::Ping) {
+        Ok(HookResponse::Pong) => pass("ping", "Pong"),
         other => return fail("ping", &format!("unexpected response: {other:?}")),
     }
 
     // 2. GetCapabilities
-    match service.transport().send(AgentRequest::GetCapabilities) {
-        Ok(AgentResponse::Capabilities(caps)) => {
+    match service.transport().send(HookRequest::GetCapabilities) {
+        Ok(HookResponse::Capabilities(caps)) => {
             let avail = caps.iter().filter(|c| c.available).count();
             pass("capabilities", &format!("{avail}/{} available", caps.len()));
         }
@@ -164,15 +164,15 @@ fn main() -> ExitCode {
     }
     match service
         .transport()
-        .send(AgentRequest::FetchLocalizedNames(vec![9_060_000, 0x40002774]))
+        .send(HookRequest::FetchLocalizedNames(vec![9_060_000, 0x40002774]))
     {
-        Ok(AgentResponse::LocalizedNames(pairs)) => {
+        Ok(HookResponse::LocalizedNames(pairs)) => {
             pass("localized_names", &format!("fetched {} names", pairs.len()))
         }
         other => return fail("localized_names", &format!("unexpected: {other:?}")),
     }
 
-    // Extra action protocol checks only when running against fake_agent (--mock)
+    // Extra action protocol checks only when running against fake_hook (--mock)
     if std::env::args().any(|a| a == "--mock") {
         for act in [
             ActionCommand::UnlockMap { region_id: 0 },

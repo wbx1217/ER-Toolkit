@@ -88,7 +88,7 @@ unsafe extern "system" fn find_window_cb(hwnd: isize, lparam: isize) -> i32 {
     let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
     if len > 0 {
         let title = String::from_utf16_lossy(&buf[..len as usize]);
-        if title.starts_with("ER-Modifier") {
+        if title.starts_with("ER-Toolkit") {
             let out = lparam as *mut isize;
             unsafe {
                 *out = hwnd;

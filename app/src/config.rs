@@ -3,7 +3,21 @@ use std::fs;
 use std::path::PathBuf;
 
 fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Toolkit"))
+}
+
+fn legacy_config_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Modifier"))
+}
+
+fn read_config_file(name: &str) -> Option<String> {
+    let primary = config_dir().map(|d| d.join(name))?;
+    if primary.is_file() {
+        return fs::read_to_string(primary).ok();
+    }
+    // One-time read fallback from the pre-rename config directory.
+    let legacy = legacy_config_dir().map(|d| d.join(name))?;
+    fs::read_to_string(legacy).ok()
 }
 
 fn parse_pos(v: &str) -> Option<([f32; 3], i32)> {
@@ -55,10 +69,7 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn load() -> Self {
-        let Some(path) = config_dir().map(|d| d.join("config.tsv")) else {
-            return Self::default();
-        };
-        let Ok(raw) = fs::read_to_string(path) else {
+        let Some(raw) = read_config_file("config.tsv") else {
             return Self::default();
         };
         Self::parse(&raw)
@@ -182,10 +193,7 @@ impl AppConfig {
 
 pub fn load_zhocn_cache() -> HashMap<u32, String> {
     let mut out = HashMap::new();
-    let Some(path) = config_dir().map(|d| d.join("zhocn-cache.tsv")) else {
-        return out;
-    };
-    let Ok(raw) = fs::read_to_string(path) else {
+    let Some(raw) = read_config_file("zhocn-cache.tsv") else {
         return out;
     };
     for line in raw.lines() {

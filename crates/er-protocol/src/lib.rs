@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
-pub const PIPE_NAME: &str = r"\\.\pipe\er_modifier_agent_v1";
+pub const PIPE_NAME: &str = r"\\.\pipe\er_toolkit_hook_v1";
 pub const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -242,7 +242,7 @@ pub struct FeatureCapability {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum AgentRequest {
+pub enum HookRequest {
     Ping,
     GetCapabilities,
     GetTelemetry,
@@ -254,7 +254,7 @@ pub enum AgentRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum AgentResponse {
+pub enum HookResponse {
     Pong,
     Capabilities(Vec<FeatureCapability>),
     Telemetry(TelemetrySnapshot),
@@ -349,29 +349,29 @@ mod tests {
     #[test]
     fn roundtrip_requests_and_responses() {
         let reqs = [
-            AgentRequest::Ping,
-            AgentRequest::GetCapabilities,
-            AgentRequest::GetTelemetry,
-            AgentRequest::SetFeature {
+            HookRequest::Ping,
+            HookRequest::GetCapabilities,
+            HookRequest::GetTelemetry,
+            HookRequest::SetFeature {
                 id: ids::GOD_MODE,
                 value: FeatureValue::Bool(true),
             },
-            AgentRequest::SetFeature {
+            HookRequest::SetFeature {
                 id: ids::PLAYER_SPEED,
                 value: FeatureValue::Float(1.5),
             },
-            AgentRequest::SetFeature {
+            HookRequest::SetFeature {
                 id: ids::RUNES,
                 value: FeatureValue::Int(500_000),
             },
-            AgentRequest::RunAction(ActionCommand::SetTime {
+            HookRequest::RunAction(ActionCommand::SetTime {
                 hour: 12,
                 minute: 30,
             }),
-            AgentRequest::RunAction(ActionCommand::WarpCoords {
+            HookRequest::RunAction(ActionCommand::WarpCoords {
                 pos: [10.0, 20.0, 30.0],
             }),
-            AgentRequest::RunAction(ActionCommand::RollbackAll),
+            HookRequest::RunAction(ActionCommand::RollbackAll),
         ];
 
         let mut buf = Vec::new();
@@ -380,7 +380,7 @@ mod tests {
         }
         let mut cursor = Cursor::new(buf);
         for req in &reqs {
-            let decoded: AgentRequest = read_frame(&mut cursor).unwrap();
+            let decoded: HookRequest = read_frame(&mut cursor).unwrap();
             assert_eq!(&decoded, req);
         }
 
@@ -399,10 +399,10 @@ mod tests {
             player_speed: 1.5,
             ..Default::default()
         };
-        let frame = encode_frame(&AgentResponse::Telemetry(snap.clone())).unwrap();
-        let (decoded, len): (AgentResponse, usize) = decode_frame(&frame).unwrap();
+        let frame = encode_frame(&HookResponse::Telemetry(snap.clone())).unwrap();
+        let (decoded, len): (HookResponse, usize) = decode_frame(&frame).unwrap();
         assert_eq!(len, frame.len());
-        assert_eq!(decoded, AgentResponse::Telemetry(snap));
+        assert_eq!(decoded, HookResponse::Telemetry(snap));
     }
 
     #[test]
@@ -431,12 +431,12 @@ mod tests {
     #[test]
     fn rejects_truncated_and_oversized() {
         assert!(matches!(
-            decode_frame::<AgentRequest>(&[0, 1]),
+            decode_frame::<HookRequest>(&[0, 1]),
             Err(FrameError::Truncated)
         ));
         let bad_len = (MAX_FRAME_LEN as u32 + 1).to_le_bytes();
         assert!(matches!(
-            decode_frame::<AgentRequest>(&bad_len),
+            decode_frame::<HookRequest>(&bad_len),
             Err(FrameError::PayloadTooLarge(_))
         ));
     }

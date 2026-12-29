@@ -1,4 +1,4 @@
-# ER-Modifier UI & Copywriting Guidelines
+# ER-Toolkit UI & Copywriting Guidelines
 
 Read this document when designing or editing `app/` GPUI views, color tokens, layout, or user-facing Chinese text.
 

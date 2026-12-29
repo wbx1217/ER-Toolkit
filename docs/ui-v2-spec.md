@@ -1,8 +1,8 @@
-# ER-Modifier UI v2 Specification
+# ER-Toolkit UI v2 Specification
 
 ## Problem Statement
 
-ER-Modifier already delivers core trainer capabilities, item spawning, boss respawn, and game launching, but its desktop interface suffers from several real-world friction points:
+ER-Toolkit already delivers core trainer capabilities, item spawning, boss respawn, and game launching, but its desktop interface suffers from several real-world friction points:
 
 - **Invisible icons & broken symmetry:** Several Lucide icons referenced by the UI were absent from the default bundled icon pack and silently rendered blank, while sibling buttons in the same group mixed icons and plain text inconsistently.
 - **Unstable scrollbar behavior:** Following the operating system's auto-hide convention caused the scrollbar to fade in and out dynamically, visually shifting card edges and creating a perception of layout instability.

@@ -156,7 +156,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "er_agent"
+name = "er_hook"
 version = "0.1.0"
 dependencies = [
  "eldenring",

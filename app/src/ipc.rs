@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use er_protocol::{ActionCommand, AgentRequest, AgentResponse, FeatureId, FeatureValue, TelemetrySnapshot, ids};
+use er_protocol::{ActionCommand, HookRequest, HookResponse, FeatureId, FeatureValue, TelemetrySnapshot, ids};
 use er_trainer_core::{
     BossCatalog, ItemCatalog, NamedPipeTransport, NoopSaveAdapter, RollingFileSaveAdapter,
     SaveGuard, TrainerService, TrainerTransport,
@@ -438,8 +438,8 @@ fn worker_loop(
                             .unwrap_or_default();
                         if missing.is_empty() {
                             name_sync_done = true;
-                        } else if let Ok(AgentResponse::LocalizedNames(pairs)) =
-                            service.transport().send(AgentRequest::FetchLocalizedNames(missing))
+                        } else if let Ok(HookResponse::LocalizedNames(pairs)) =
+                            service.transport().send(HookRequest::FetchLocalizedNames(missing))
                             && !pairs.is_empty()
                         {
                             name_sync_done = true;

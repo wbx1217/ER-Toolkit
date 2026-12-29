@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eldenring::cs::{CSTaskGroupIndex, CSTaskImp};
 use eldenring::fd4::FD4TaskData;
-use er_protocol::{AgentRequest, AgentResponse, PIPE_NAME};
+use er_protocol::{HookRequest, HookResponse, PIPE_NAME};
 use fromsoftware_shared::{RecurringTaskHandle, SharedTaskImpExt};
 use rollback::RollbackManager;
 use windows::Win32::Foundation::HINSTANCE;
@@ -32,7 +32,7 @@ unsafe impl Sync for SendHandle {}
 static TASK_GUARD: OnceLock<SendHandle> = OnceLock::new();
 
 fn log_path() -> std::path::PathBuf {
-    std::env::temp_dir().join("er_agent.log")
+    std::env::temp_dir().join("er_hook.log")
 }
 
 fn log_init() {
@@ -43,7 +43,7 @@ fn log_init() {
         .write(true)
         .truncate(true)
         .open(log_path());
-    log_raw("er_agent attached (Phase 1)");
+    log_raw("er_hook attached (Phase 1)");
 }
 
 pub(crate) fn log_line(msg: &str) {
@@ -70,7 +70,7 @@ fn log_raw(msg: &str) {
 struct MainThreadDispatcher {
     // Lock-free idle fast path: checked in FrameEnd before touching any mutex or game memory.
     has_work: AtomicBool,
-    queue: Mutex<VecDeque<(AgentRequest, mpsc::Sender<AgentResponse>)>>,
+    queue: Mutex<VecDeque<(HookRequest, mpsc::Sender<HookResponse>)>>,
 }
 
 impl MainThreadDispatcher {
@@ -81,19 +81,19 @@ impl MainThreadDispatcher {
         }
     }
 
-    fn dispatch(&self, req: AgentRequest, timeout: Duration) -> AgentResponse {
+    fn dispatch(&self, req: HookRequest, timeout: Duration) -> HookResponse {
         let (tx, rx) = mpsc::channel();
         {
             let mut q = match self.queue.lock() {
                 Ok(g) => g,
-                Err(_) => return AgentResponse::Error("主线程调度异常".into()),
+                Err(_) => return HookResponse::Error("主线程调度异常".into()),
             };
             q.push_back((req, tx));
             self.has_work.store(true, Ordering::Release);
         }
         match rx.recv_timeout(timeout) {
             Ok(resp) => resp,
-            Err(_) => AgentResponse::Error("游戏响应超时，请稍后重试".into()),
+            Err(_) => HookResponse::Error("游戏响应超时，请稍后重试".into()),
         }
     }
 
@@ -139,7 +139,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
         };
 
         loop {
-            let req: AgentRequest = match er_protocol::read_frame(&mut pipe) {
+            let req: HookRequest = match er_protocol::read_frame(&mut pipe) {
                 Ok(r) => r,
                 Err(e) => {
                     log_line(&format!("client disconnected: {e}"));
@@ -154,7 +154,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
         }
 
         let _ = dispatcher.dispatch(
-            AgentRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
+            HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
             Duration::from_secs(2),
         );
         log_line("rollback complete; awaiting next client");
@@ -199,7 +199,7 @@ pub extern "system" fn DllMain(
             let _ = DisableThreadLibraryCalls(HINSTANCE(hinst_dll).into());
         }
         let _ = std::thread::Builder::new()
-            .name("er-agent-bootstrap".into())
+            .name("er-hook-bootstrap".into())
             .spawn(bootstrap);
     }
     1

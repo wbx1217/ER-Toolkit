@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use eldenring::cs::{BonfireWarpParam, CSEventFlagMan, EquipParamWeapon, SoloParamRepository};
-use er_protocol::{AgentResponse, BonfireInfo};
+use er_protocol::{HookResponse, BonfireInfo};
 use fromsoftware_shared::FromStatic;
 
 use crate::aob;
@@ -58,9 +58,9 @@ pub(crate) fn unlock_all_graces() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn dump_bonfires() -> AgentResponse {
+pub(crate) fn dump_bonfires() -> HookResponse {
     let Ok(repo) = (unsafe { SoloParamRepository::instance() }) else {
-        return AgentResponse::Error("参数表未就绪".into());
+        return HookResponse::Error("参数表未就绪".into());
     };
     let list: Vec<BonfireInfo> = repo
         .rows::<BonfireWarpParam>()
@@ -75,7 +75,7 @@ pub(crate) fn dump_bonfires() -> AgentResponse {
         })
         .collect();
     log_line(&format!("DumpBonfires returned {} rows", list.len()));
-    AgentResponse::Bonfires(list)
+    HookResponse::Bonfires(list)
 }
 
 unsafe fn lookup_fmg_name(msg_repo: usize, category: u32, entry_id: u32) -> Option<String> {
@@ -138,13 +138,13 @@ unsafe fn lookup_fmg_name(msg_repo: usize, category: u32, entry_id: u32) -> Opti
     None
 }
 
-pub(crate) fn fetch_localized_names(item_ids: Vec<u32>) -> AgentResponse {
+pub(crate) fn fetch_localized_names(item_ids: Vec<u32>) -> HookResponse {
     let Some(addrs) = aob::addresses() else {
-        return AgentResponse::LocalizedNames(Vec::new());
+        return HookResponse::LocalizedNames(Vec::new());
     };
     let msg_repo = unsafe { *(addrs.msg_repository as *const usize) };
     if msg_repo <= 0x10000 {
-        return AgentResponse::LocalizedNames(Vec::new());
+        return HookResponse::LocalizedNames(Vec::new());
     }
     let mut out = Vec::new();
     for item_id in item_ids {
@@ -166,7 +166,7 @@ pub(crate) fn fetch_localized_names(item_ids: Vec<u32>) -> AgentResponse {
         }
     }
     log_line(&format!("FetchLocalizedNames resolved {} items", out.len()));
-    AgentResponse::LocalizedNames(out)
+    HookResponse::LocalizedNames(out)
 }
 
 #[repr(C)]

@@ -839,7 +839,7 @@ impl Render for AppShell {
                                         .whitespace_nowrap()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text)
-                                        .child("ER-Modifier"),
+                                        .child("ER-Toolkit"),
                                 ),
                         )
                         .child(

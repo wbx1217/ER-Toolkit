@@ -62,7 +62,7 @@ impl RollingFileSaveAdapter {
             if path.is_dir() {
                 let candidate = path.join("ER0000.sl2");
                 if candidate.is_file() {
-                    let backup_dir = path.join("er_modifier_backups");
+                    let backup_dir = path.join("er_toolkit_backups");
                     return Some(Self::new(candidate, backup_dir, 10));
                 }
             }

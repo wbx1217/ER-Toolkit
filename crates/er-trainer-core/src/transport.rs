@@ -3,7 +3,7 @@ use std::io;
 use std::sync::Mutex;
 
 use er_protocol::{
-    ActionCommand, AgentRequest, AgentResponse, FeatureId, FeatureValue, PIPE_NAME,
+    ActionCommand, HookRequest, HookResponse, FeatureId, FeatureValue, PIPE_NAME,
     TelemetrySnapshot, read_frame, write_frame,
 };
 use thiserror::Error;
@@ -28,12 +28,12 @@ pub enum TrainerError {
     #[error("{0}")]
     InvalidInput(&'static str),
     #[error("{0}")]
-    Agent(String),
+    Hook(String),
 }
 
 pub trait TrainerTransport: Send + Sync {
     fn is_connected(&self) -> bool;
-    fn send(&self, req: AgentRequest) -> Result<AgentResponse, TransportError>;
+    fn send(&self, req: HookRequest) -> Result<HookResponse, TransportError>;
 }
 
 pub struct NamedPipeTransport {
@@ -80,14 +80,14 @@ impl TrainerTransport for NamedPipeTransport {
         self.pipe.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
-    fn send(&self, req: AgentRequest) -> Result<AgentResponse, TransportError> {
+    fn send(&self, req: HookRequest) -> Result<HookResponse, TransportError> {
         let mut guard = self.pipe.lock().map_err(|_| TransportError::Disconnected)?;
         let file = guard.as_mut().ok_or(TransportError::Disconnected)?;
         if let Err(e) = write_frame(file, &req) {
             *guard = None;
             return Err(TransportError::Io(e));
         }
-        match read_frame::<_, AgentResponse>(file) {
+        match read_frame::<_, HookResponse>(file) {
             Ok(resp) => Ok(resp),
             Err(e) => {
                 *guard = None;
@@ -127,9 +127,9 @@ impl<T: TrainerTransport, S: SaveGuard> TrainerService<T, S> {
             let reason = format!("feature_{}", id.0);
             self.save_guard.backup_before_mutation(&reason)?;
         }
-        match self.transport.send(AgentRequest::SetFeature { id, value })? {
-            AgentResponse::Ack => Ok(()),
-            AgentResponse::Error(msg) => Err(TrainerError::Agent(msg)),
+        match self.transport.send(HookRequest::SetFeature { id, value })? {
+            HookResponse::Ack => Ok(()),
+            HookResponse::Error(msg) => Err(TrainerError::Hook(msg)),
             _ => Ok(()),
         }
     }
@@ -148,26 +148,26 @@ impl<T: TrainerTransport, S: SaveGuard> TrainerService<T, S> {
         if cmd.is_persistent() {
             self.save_guard.backup_before_mutation("action")?;
         }
-        match self.transport.send(AgentRequest::RunAction(cmd))? {
-            AgentResponse::Ack => Ok(()),
-            AgentResponse::Error(msg) => Err(TrainerError::Agent(msg)),
+        match self.transport.send(HookRequest::RunAction(cmd))? {
+            HookResponse::Ack => Ok(()),
+            HookResponse::Error(msg) => Err(TrainerError::Hook(msg)),
             _ => Ok(()),
         }
     }
 
     pub fn telemetry(&self) -> Result<TelemetrySnapshot, TrainerError> {
-        match self.transport.send(AgentRequest::GetTelemetry)? {
-            AgentResponse::Telemetry(snap) => Ok(snap),
-            AgentResponse::Error(msg) => Err(TrainerError::Agent(msg)),
-            _ => Err(TrainerError::Agent("游戏返回了异常数据".into())),
+        match self.transport.send(HookRequest::GetTelemetry)? {
+            HookResponse::Telemetry(snap) => Ok(snap),
+            HookResponse::Error(msg) => Err(TrainerError::Hook(msg)),
+            _ => Err(TrainerError::Hook("游戏返回了异常数据".into())),
         }
     }
 
     pub fn query_event_flags(&self, flags: Vec<u32>) -> Result<Vec<(u32, bool)>, TrainerError> {
-        match self.transport.send(AgentRequest::QueryEventFlags(flags))? {
-            AgentResponse::EventFlags(res) => Ok(res),
-            AgentResponse::Error(msg) => Err(TrainerError::Agent(msg)),
-            _ => Err(TrainerError::Agent("游戏返回了异常数据".into())),
+        match self.transport.send(HookRequest::QueryEventFlags(flags))? {
+            HookResponse::EventFlags(res) => Ok(res),
+            HookResponse::Error(msg) => Err(TrainerError::Hook(msg)),
+            _ => Err(TrainerError::Hook("游戏返回了异常数据".into())),
         }
     }
 }
@@ -180,7 +180,7 @@ mod tests {
     use std::sync::Arc;
 
     struct MockTransport {
-        sent: Mutex<Vec<AgentRequest>>,
+        sent: Mutex<Vec<HookRequest>>,
     }
 
     impl MockTransport {
@@ -196,11 +196,11 @@ mod tests {
             true
         }
 
-        fn send(&self, req: AgentRequest) -> Result<AgentResponse, TransportError> {
+        fn send(&self, req: HookRequest) -> Result<HookResponse, TransportError> {
             self.sent.lock().unwrap().push(req.clone());
             Ok(match req {
-                AgentRequest::GetTelemetry => AgentResponse::Telemetry(TelemetrySnapshot::default()),
-                _ => AgentResponse::Ack,
+                HookRequest::GetTelemetry => HookResponse::Telemetry(TelemetrySnapshot::default()),
+                _ => HookResponse::Ack,
             })
         }
     }

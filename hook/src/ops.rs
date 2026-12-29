@@ -7,7 +7,7 @@ use eldenring::cs::{
 };
 use eldenring::position::{BlockPosition, PositionDelta};
 use er_protocol::{
-    ActionCommand, AgentRequest, AgentResponse, FeatureCapability, FeatureId, FeatureValue,
+    ActionCommand, HookRequest, HookResponse, FeatureCapability, FeatureId, FeatureValue,
     TelemetrySnapshot, ids,
 };
 use fromsoftware_shared::FromStatic;
@@ -321,28 +321,28 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
     }
 }
 
-pub fn handle_request(req: AgentRequest, rollback: &mut RollbackManager) -> AgentResponse {
+pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookResponse {
     match req {
-        AgentRequest::Ping => AgentResponse::Pong,
-        AgentRequest::GetCapabilities => AgentResponse::Capabilities(collect_capabilities()),
-        AgentRequest::GetTelemetry => AgentResponse::Telemetry(collect_telemetry(rollback)),
-        AgentRequest::QueryEventFlags(flags) => query_event_flags(flags),
-        AgentRequest::DumpBonfires => world::dump_bonfires(),
-        AgentRequest::FetchLocalizedNames(ids) => world::fetch_localized_names(ids),
-        AgentRequest::SetFeature { id, value } => set_feature(id, value, rollback),
-        AgentRequest::RunAction(cmd) => run_action(cmd, rollback),
+        HookRequest::Ping => HookResponse::Pong,
+        HookRequest::GetCapabilities => HookResponse::Capabilities(collect_capabilities()),
+        HookRequest::GetTelemetry => HookResponse::Telemetry(collect_telemetry(rollback)),
+        HookRequest::QueryEventFlags(flags) => query_event_flags(flags),
+        HookRequest::DumpBonfires => world::dump_bonfires(),
+        HookRequest::FetchLocalizedNames(ids) => world::fetch_localized_names(ids),
+        HookRequest::SetFeature { id, value } => set_feature(id, value, rollback),
+        HookRequest::RunAction(cmd) => run_action(cmd, rollback),
     }
 }
 
-fn query_event_flags(flags: Vec<u32>) -> AgentResponse {
+fn query_event_flags(flags: Vec<u32>) -> HookResponse {
     let Ok(mgr) = (unsafe { CSEventFlagMan::instance() }) else {
-        return AgentResponse::EventFlags(Vec::new());
+        return HookResponse::EventFlags(Vec::new());
     };
     let out = flags
         .into_iter()
         .map(|f| (f, mgr.virtual_memory_flag.get_flag(f)))
         .collect();
-    AgentResponse::EventFlags(out)
+    HookResponse::EventFlags(out)
 }
 
 fn collect_capabilities() -> Vec<FeatureCapability> {
@@ -476,27 +476,27 @@ fn apply_light_mode(mode: u8, rollback: &mut RollbackManager) {
     log_line(&format!("LIGHT_MODE = {mode}"));
 }
 
-fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManager) -> AgentResponse {
+fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManager) -> HookResponse {
     if main_player_mut().is_none() {
-        return AgentResponse::Error("请先进入游戏世界".into());
+        return HookResponse::Error("请先进入游戏世界".into());
     }
     if let Some(flags) = dbg_flags_mut()
         && let Some(slot) = dbg_flag_mut(flags, id)
     {
         let FeatureValue::Bool(enabled) = value else {
-            return AgentResponse::Error("参数类型不匹配".into());
+            return HookResponse::Error("参数类型不匹配".into());
         };
         rollback.orig_dbg_flags.entry(id).or_insert(*slot);
         *slot = enabled;
         rollback.set_toggle_state(id, enabled);
         log_line(&format!("flag {:?} = {enabled}", id));
-        return AgentResponse::Ack;
+        return HookResponse::Ack;
     }
 
     match (id, value) {
         (ids::DISABLE_ENEMY_AI, FeatureValue::Bool(enabled)) => {
             let Some(flags) = dbg_flags_mut() else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             if rollback.orig_enemy_ai.is_none() {
                 rollback.orig_enemy_ai = Some((flags.all_no_attack, flags.all_no_move));
@@ -505,39 +505,39 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             flags.all_no_move = enabled;
             rollback.set_toggle_state(ids::DISABLE_ENEMY_AI, enabled);
             log_line(&format!("DISABLE_ENEMY_AI = {enabled}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::INF_HP, FeatureValue::Bool(enabled)) => {
             rollback.inf_hp_active = enabled;
             rollback.set_toggle_state(ids::INF_HP, enabled);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::IMMUNE_STATUS, FeatureValue::Bool(enabled)) => {
             rollback.immune_status_active = enabled;
             rollback.set_toggle_state(ids::IMMUNE_STATUS, enabled);
             log_line(&format!("IMMUNE_STATUS = {enabled}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::NO_RUNE_LOSS, FeatureValue::Bool(enabled)) => {
             match patch::set_no_rune_loss(enabled, rollback) {
                 Ok(()) => {
                     rollback.set_toggle_state(ids::NO_RUNE_LOSS, enabled);
                     log_line(&format!("NO_RUNE_LOSS = {enabled}"));
-                    AgentResponse::Ack
+                    HookResponse::Ack
                 }
-                Err(msg) => AgentResponse::Error(msg),
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         (ids::OUTGOING_DAMAGE_MULT, FeatureValue::Float(mult)) => {
             match patch::set_damage_multipliers(mult, rollback.damage_in_mult, rollback) {
-                Ok(()) => AgentResponse::Ack,
-                Err(msg) => AgentResponse::Error(msg),
+                Ok(()) => HookResponse::Ack,
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         (ids::INCOMING_DAMAGE_MULT, FeatureValue::Float(mult)) => {
             match patch::set_damage_multipliers(rollback.damage_out_mult, mult, rollback) {
-                Ok(()) => AgentResponse::Ack,
-                Err(msg) => AgentResponse::Error(msg),
+                Ok(()) => HookResponse::Ack,
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         (ids::FORCE_FAST_TRAVEL, FeatureValue::Bool(enabled)) => {
@@ -545,14 +545,14 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 Ok(()) => {
                     rollback.set_toggle_state(ids::FORCE_FAST_TRAVEL, enabled);
                     log_line(&format!("FORCE_FAST_TRAVEL = {enabled}"));
-                    AgentResponse::Ack
+                    HookResponse::Ack
                 }
-                Err(msg) => AgentResponse::Error(msg),
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         (ids::FREEZE_TIME, FeatureValue::Bool(enabled)) => {
             let Ok(time) = (unsafe { WorldAreaTime::instance_mut() }) else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             if rollback.orig_time_multiplier.is_none() {
                 rollback.orig_time_multiplier = Some(time.time_passage_multiplier);
@@ -568,11 +568,11 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 time.time_passage_multiplier = rollback.orig_time_multiplier.unwrap_or(1.0);
             }
             rollback.set_toggle_state(ids::FREEZE_TIME, enabled);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::SHOW_ALL_MAPS, FeatureValue::Bool(enabled)) => {
             let Some(ptr) = world::map_debug_flag_ptr(0) else {
-                return AgentResponse::Error("地图标记不可用".into());
+                return HookResponse::Error("地图标记不可用".into());
             };
             unsafe {
                 if rollback.orig_show_all_maps.is_none() {
@@ -582,11 +582,11 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             }
             rollback.set_toggle_state(ids::SHOW_ALL_MAPS, enabled);
             log_line(&format!("SHOW_ALL_MAPS = {enabled}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::SHOW_ALL_GRACES, FeatureValue::Bool(enabled)) => {
             let Some(ptr) = world::map_debug_flag_ptr(1) else {
-                return AgentResponse::Error("赐福标记不可用".into());
+                return HookResponse::Error("赐福标记不可用".into());
             };
             unsafe {
                 if rollback.orig_show_all_graces.is_none() {
@@ -596,7 +596,7 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             }
             rollback.set_toggle_state(ids::SHOW_ALL_GRACES, enabled);
             log_line(&format!("SHOW_ALL_GRACES = {enabled}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::PLAYER_SPEED, FeatureValue::Float(speed)) => {
             let clamped = speed.clamp(0.5, 4.0);
@@ -619,11 +619,11 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 }
             }
             log_line(&format!("PLAYER_SPEED = {clamped:.2} (live was {live:.2})"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::LIGHT_MODE, FeatureValue::Int(mode)) => {
             apply_light_mode(mode.clamp(0, 3) as u8, rollback);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::SENTRY_TORCH_REVEAL, FeatureValue::Bool(enabled)) => {
             rollback.sentry_reveal_active = enabled;
@@ -636,7 +636,7 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 }
             }
             log_line(&format!("SENTRY_TORCH_REVEAL = {enabled}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::BUFF_DURATION_MULT, FeatureValue::Float(mult)) => {
             let normalized = if mult <= 0.01 {
@@ -647,7 +647,7 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             rollback.buff_duration_mult = normalized;
             rollback.scaled_buff_ptrs.clear();
             log_line(&format!("BUFF_DURATION_MULT = {normalized}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         (ids::RUNES, FeatureValue::Int(val)) => mutate_player_data(|pgd| {
             pgd.rune_count = val.clamp(0, 999_999_999) as u32;
@@ -685,29 +685,29 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
         (ids::SPIRIT_ASH_BLESSING, FeatureValue::Int(val)) => mutate_player_data(|pgd| {
             pgd.reversed_spirit_ash = val.clamp(0, 10) as u8;
         }),
-        _ => AgentResponse::Error("不支持的功能或参数".into()),
+        _ => HookResponse::Error("不支持的功能或参数".into()),
     }
 }
 
-fn mutate_player_data(f: impl FnOnce(&mut eldenring::cs::PlayerGameData)) -> AgentResponse {
+fn mutate_player_data(f: impl FnOnce(&mut eldenring::cs::PlayerGameData)) -> HookResponse {
     if main_player_mut().is_none() {
-        return AgentResponse::Error("请先进入游戏世界".into());
+        return HookResponse::Error("请先进入游戏世界".into());
     }
     let Ok(gdm) = (unsafe { GameDataMan::instance_mut() }) else {
-        return AgentResponse::Error("角色数据未就绪".into());
+        return HookResponse::Error("角色数据未就绪".into());
     };
     f(&mut gdm.main_player_game_data);
-    AgentResponse::Ack
+    HookResponse::Ack
 }
 
-fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentResponse {
+fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookResponse {
     match cmd {
         ActionCommand::SetTime { hour, minute } => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             let Ok(time) = (unsafe { WorldAreaTime::instance_mut() }) else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             let h = hour % 24;
             let m = minute % 60;
@@ -717,14 +717,14 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
                 time.time_passage_multiplier = 0.0;
             }
             log_line(&format!("SetTime -> {h:02}:{m:02}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::AdvanceTimeHours(hours) => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             let Ok(time) = (unsafe { WorldAreaTime::instance_mut() }) else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             let h = (time.clock.date.hours() as u32 + hours) % 24;
             let m = time.clock.date.minutes() as u32;
@@ -734,14 +734,14 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
                 time.time_passage_multiplier = 0.0;
             }
             log_line(&format!("SetTime -> {h:02}:{m:02}"));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::WarpCoords { pos } => {
             if pos[0].abs() < 0.001 && pos[1].abs() < 0.001 && pos[2].abs() < 0.001 {
-                return AgentResponse::Error("无效坐标，请重新保存位置".into());
+                return HookResponse::Error("无效坐标，请重新保存位置".into());
             }
             let Some(player) = main_player_mut() else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             let delta = BlockPosition::from_xyz(pos[0], pos[1], pos[2]) - player.block_position;
             apply_havok_delta(player, delta);
@@ -749,17 +749,17 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
                 "WarpCoords delta=({:.2},{:.2},{:.2}) -> {pos:?}",
                 delta.0, delta.1, delta.2
             ));
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::WarpBlock(target) => {
             if target.pos[0].abs() < 0.001
                 && target.pos[1].abs() < 0.001
                 && target.pos[2].abs() < 0.001
             {
-                return AgentResponse::Error("无效坐标，请重新保存位置".into());
+                return HookResponse::Error("无效坐标，请重新保存位置".into());
             }
             let Some(player) = main_player_mut() else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             let cur_block = i32::from(player.current_block_id) as u32;
             let cur_bp = player.block_position;
@@ -777,28 +777,28 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
                         "instant block-delta warp cur=0x{cur_block:X} dst=0x{:X} d=({dx:.2},{dy:.2},{dz:.2})",
                         target.block_id
                     ));
-                    return AgentResponse::Ack;
+                    return HookResponse::Ack;
                 }
             }
             if patch::warp_to_block(target, false, rollback) {
-                AgentResponse::Ack
+                HookResponse::Ack
             } else {
-                AgentResponse::Error("跨区域传送失败".into())
+                HookResponse::Error("跨区域传送失败".into())
             }
         }
         ActionCommand::ApplySpEffect { effect_id, .. } => {
             let Some(player) = main_player_mut() else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             player.chr_ins.apply_speffect(effect_id, true);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::RemoveSpEffect { effect_id } => {
             let Some(player) = main_player_mut() else {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             };
             player.chr_ins.remove_speffect(effect_id);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::ResetEventFlags {
             flags,
@@ -806,10 +806,10 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
             warp_target,
         } => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             let Ok(mgr) = (unsafe { CSEventFlagMan::instance_mut() }) else {
-                return AgentResponse::Error("状态系统未就绪".into());
+                return HookResponse::Error("状态系统未就绪".into());
             };
             for (flag_id, val) in &flags {
                 mgr.virtual_memory_flag.set_flag(*flag_id, *val);
@@ -831,27 +831,27 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
                 params.fade_in_time = 0.4;
                 event_man.world_area_time.fade_out_and_pass_time(params);
             }
-            AgentResponse::Ack
+            HookResponse::Ack
         }
         ActionCommand::UnlockMap { .. } => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             match world::unlock_all_maps() {
-                Ok(()) => AgentResponse::Ack,
-                Err(msg) => AgentResponse::Error(msg),
+                Ok(()) => HookResponse::Ack,
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         ActionCommand::UnlockGrace { permanent, .. } => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             if !permanent {
                 return set_feature(ids::SHOW_ALL_GRACES, FeatureValue::Bool(true), rollback);
             }
             match world::unlock_all_graces() {
-                Ok(()) => AgentResponse::Ack,
-                Err(msg) => AgentResponse::Error(msg),
+                Ok(()) => HookResponse::Ack,
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         ActionCommand::ItemGib {
@@ -862,16 +862,16 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> AgentRespon
             infusion,
         } => {
             if main_player_mut().is_none() {
-                return AgentResponse::Error("请先进入游戏世界".into());
+                return HookResponse::Error("请先进入游戏世界".into());
             }
             match world::spawn_item(item_id, count, upgrade, ash_of_war, infusion) {
-                Ok(()) => AgentResponse::Ack,
-                Err(msg) => AgentResponse::Error(msg),
+                Ok(()) => HookResponse::Ack,
+                Err(msg) => HookResponse::Error(msg),
             }
         }
         ActionCommand::RollbackAll => {
             rollback_all(rollback);
-            AgentResponse::Ack
+            HookResponse::Ack
         }
     }
 }
