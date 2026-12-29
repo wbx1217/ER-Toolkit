@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/er-protocol",
+    "crates/er-trainer-core",
+    "app",
+]
+default-members = ["app"]
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true

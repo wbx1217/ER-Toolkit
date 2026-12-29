@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>方案 B · 赐福工坊 (Grace Atelier)</title>
+<style>
+  :root {
+    --bg: #0f1218;
+    --sidebar: #131720;
+    --card: #181d27;
+    --card-hover: #1c222e;
+    --border: #252c3a;
+    --text: #eef1f6;
+    --muted: #8a94a6;
+    --gold: #d4b06a;
+    --gold-soft: rgba(212, 176, 106, 0.14);
+    --hp: #d94e4e;
+    --fp: #4484f5;
+    --sp: #36a961;
+    --warn: #e09f3e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090b0f;
+    color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13px;
+    min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .badge-design { position: fixed; top: 10px; left: 12px; font-size: 11px; color: var(--gold); opacity: 0.75; }
+  .app {
+    width: 1020px; max-width: 100%; height: 670px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-top: 2px solid var(--gold);
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.68);
+  }
+  .sidebar {
+    width: 214px; background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    padding: 18px 14px;
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
+  .logo-ring {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 1.5px solid var(--gold);
+    background: radial-gradient(circle, rgba(212,176,106,0.35), transparent 70%);
+  }
+  .logo h1 { font-size: 14.5px; font-weight: 700; letter-spacing: 0.3px; }
+  .logo span { display: block; font-size: 10.5px; color: var(--muted); }
+
+  .module-list { display: flex; flex-direction: column; gap: 4px; }
+  .nav {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 11px; border-radius: 9px; border: none;
+    background: transparent; color: var(--muted); cursor: pointer; font-size: 12.5px;
+    transition: all 0.14s;
+  }
+  .nav:hover { background: var(--card); color: var(--text); }
+  .nav.active { background: var(--gold-soft); color: var(--gold); font-weight: 600; }
+  .nav.hidden { display: none; }
+  .dot-tag { font-size: 10px; padding: 1px 6px; border-radius: 99px; background: var(--card); color: var(--muted); }
+  .side-foot {
+    margin-top: auto; background: var(--card);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .side-foot strong { color: #45c466; }
+
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .header {
+    padding: 16px 22px; display: flex; align-items: center; gap: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .search {
+    flex: 1; height: 36px; border-radius: 10px;
+    background: var(--card); border: 1px solid var(--border);
+    padding: 0 12px; display: flex; align-items: center; gap: 8px;
+  }
+  .search input { flex: 1; background: none; border: none; outline: none; color: var(--text); font-size: 13px; }
+  .hbtn {
+    height: 36px; padding: 0 13px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--card);
+    color: var(--text); cursor: pointer; font-size: 12px;
+  }
+  .hbtn:hover { border-color: var(--gold); color: var(--gold); }
+
+  /* Vitals Strip */
+  .vitals {
+    margin: 14px 22px 4px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr 1fr auto auto;
+    gap: 16px; align-items: center;
+  }
+  .bar-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+  .bar-meta strong { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+  .bar { height: 6px; border-radius: 99px; background: #0d1016; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 99px; }
+  .stat-mini { text-align: right; }
+  .stat-mini span { display: block; font-size: 10.5px; color: var(--muted); }
+  .stat-mini b { font-size: 15px; color: var(--gold); font-family: ui-monospace, Consolas, monospace; }
+
+  /* Bento Grid */
+  .scroll { flex: 1; overflow-y: auto; padding: 14px 22px 22px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .card:hover { background: var(--card-hover); border-color: #343d50; }
+  .card.wide { grid-column: span 2; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; }
+  .card-head h3 { font-size: 13.5px; font-weight: 650; }
+  .pill { font-size: 10px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); }
+  .pill.gold { color: var(--gold); border-color: rgba(212,176,106,0.45); background: var(--gold-soft); }
+  .pill.warn { color: var(--warn); border-color: rgba(224,159,62,0.45); background: rgba(224,159,62,0.1); }
+  .card-item { display: flex; align-items: center; justify-content: space-between; padding: 5px 0; gap: 10px; }
+  .card-item span small { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+  .sw {
+    width: 38px; height: 21px; border-radius: 99px; background: #0f131a;
+    border: 1px solid #343d50; position: relative; cursor: pointer; flex-shrink: 0;
+  }
+  .sw::after {
+    content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%;
+    background: var(--muted); top: 2px; left: 2px; transition: 0.15s;
+  }
+  .sw.on { background: var(--gold); border-color: var(--gold); }
+  .sw.on::after { left: 19px; background: #101319; }
+
+  .btn {
+    padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #10141c; color: var(--text); font-size: 11.5px; cursor: pointer;
+  }
+  .btn.gold { background: var(--gold-soft); border-color: rgba(212,176,106,0.5); color: var(--gold); font-weight: 600; }
+  .btn:hover { border-color: var(--gold); }
+  .range-row { display: flex; align-items: center; gap: 8px; }
+  .range-row input { width: 110px; accent-color: var(--gold); }
+  .range-row b { width: 34px; text-align: right; color: var(--gold); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+    display: none; align-items: center; justify-content: center; z-index: 30;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 340px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px;
+  }
+  .modal h3 { font-size: 14.5px; margin-bottom: 6px; }
+  .modal p { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; }
+  .mrow { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .toast {
+    position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+    background: var(--card); border: 1px solid var(--gold); color: var(--text);
+    padding: 8px 16px; border-radius: 99px; font-size: 12px; opacity: 0; transition: opacity 0.2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="badge-design">方案 B · 赐福工坊（WeMod × 现代 Bento 卡片仪表盘）— 直观、鼠标友好、实时状态条醒目</div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-ring"></div>
+      <div><h1>ER-Modifier</h1><span>艾尔登法环桌面套件</span></div>
+    </div>
+    <div class="module-list">
+      <button class="nav active" data-tab="trainer">实时修改器 <span class="dot-tag">活跃</span></button>
+      <button class="nav" data-tab="saves" id="m-saves">存档管理 <span class="dot-tag">预留</span></button>
+      <button class="nav" data-tab="mods" id="m-mods">Mod 管理 <span class="dot-tag">预留</span></button>
+      <button class="nav" data-tab="compendium" id="m-compendium">抗性档案 <span class="dot-tag">预留</span></button>
+    </div>
+    <div class="side-foot">
+      <div><strong>● 游戏已连接</strong> · 2.7.2.0</div>
+      <div style="margin-top:4px">Loading 守卫：放行</div>
+      <div style="margin-top:4px">ME3：D:\me3-windows-amd64</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="header">
+      <div class="search">
+        <span style="color:var(--muted)">🔍</span>
+        <input id="search" type="text" placeholder="筛选卡片功能（例如：不死、卢恩、庇佑、赐福、Boss、星光）" />
+      </div>
+      <button class="hbtn" id="openMod">显示模块</button>
+      <button class="hbtn" id="rollback">全部回滚</button>
+    </div>
+
+    <div class="vitals">
+      <div><div class="bar-meta"><span>生命值 HP</span><strong>1900 / 1900</strong></div><div class="bar"><i style="width:100%;background:var(--hp)"></i></div></div>
+      <div><div class="bar-meta"><span>专注值 FP</span><strong>220 / 260</strong></div><div class="bar"><i style="width:84%;background:var(--fp)"></i></div></div>
+      <div><div class="bar-meta"><span>精力 SP</span><strong>160 / 160</strong></div><div class="bar"><i style="width:100%;background:var(--sp)"></i></div></div>
+      <div class="stat-mini"><span>等级 / 庇佑</span><b>150 · 12</b></div>
+      <div class="stat-mini"><span>卢恩</span><b>482,500</b></div>
+    </div>
+
+    <div class="scroll" id="body">
+      <div class="grid" id="grid">
+        <div class="card" data-kw="战斗 生存 不死 无敌 无限 血 蓝 精 负重 异常 伤害">
+          <div class="card-head"><h3>战斗与生存</h3><span class="pill">内存临时 · 自动回滚</span></div>
+          <div class="card-item"><span>不死模式<small>PlayerNoDead</small></span><div class="sw on"></div></div>
+          <div class="card-item"><span>无限生命 / 专注 / 精力<small>含灵马血量</small></span><div class="sw"></div></div>
+          <div class="card-item"><span>负重清零 & 免疫异常<small>轻翻滚 / 全异常免疫</small></span><div class="sw"></div></div>
+          <div class="card-item"><span>伤害倍率</span><div class="range-row"><input type="range" min="0.5" max="10" step="0.5" value="1" data-u="x" /><b>1x</b></div></div>
+        </div>
+
+        <div class="card" data-kw="角色 属性 卢恩 等级 幽影树 灵灰 dlc 庇佑">
+          <div class="card-head"><h3>角色数值与 DLC 庇佑</h3><span class="pill warn">写入存档</span></div>
+          <div class="card-item"><span>卢恩编辑<small>当前 482,500</small></span><button class="btn gold" data-msg="已打开卢恩快速步进编辑器">+100k</button></div>
+          <div class="card-item"><span>幽影树庇佑</span><div class="range-row"><input type="range" min="0" max="20" step="1" value="12" data-u="级" /><b>12级</b></div></div>
+          <div class="card-item"><span>灵灰庇佑</span><div class="range-row"><input type="range" min="0" max="10" step="1" value="7" data-u="级" /><b>7级</b></div></div>
+          <div class="card-item"><span>死亡不掉落卢恩</span><div class="sw"></div></div>
+        </div>
+
+        <div class="card" data-kw="物品 刷取 itemgib 掉宝 强化 武器 战灰 质变">
+          <div class="card-head"><h3>物品与装备生成</h3><span class="pill warn">含非法 ID 过滤</span></div>
+          <div class="card-item"><span>ItemGib 物品台<small>支持强化等级 / 战灰 / 质变</small></span><button class="btn gold" data-msg="模拟打开 ItemGib 虚拟列表搜索台">打开</button></div>
+          <div class="card-item"><span>100% 掉宝率</span><div class="sw"></div></div>
+          <div class="card-item"><span>免费强化 / 升级</span><div class="sw"></div></div>
+        </div>
+
+        <div class="card" data-kw="时间 移速 奔跑 跑图 速度 飞行 noclip 坐标">
+          <div class="card-head"><h3>时间、移速与移动</h3><span class="pill">内存临时</span></div>
+          <div class="card-item"><span>主角移动 / 奔跑速度</span><div class="range-row"><input type="range" min="0.5" max="4" step="0.1" value="1.5" data-u="x" /><b>1.5x</b></div></div>
+          <div class="card-item"><span>锁定游戏时间<small>白天 / 夜晚冻结</small></span><div class="sw"></div></div>
+          <div class="card-item"><span>飞行 / 穿墙 (NoClip)</span><div class="sw"></div></div>
+        </div>
+
+        <div class="card wide" data-kw="传送 赐福 临时 永久 地图 解锁 boss 复活 自动 刷新 speffect 星光 附魔">
+          <div class="card-head"><h3>高阶世界编排（赐福 / 地图 / Boss / SpEffect）</h3><span class="pill gold">自动原地重传刷新</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+            <div>
+              <div class="card-item"><span>全赐福临时解锁<small>Debug Flag，重启失效</small></span><div class="sw"></div></div>
+              <div class="card-item"><span>全赐福永久解锁<small>自动备份 .sl2 后写 EventFlag</small></span><button class="btn gold" data-msg="已模拟备份并永久解锁全赐福">执行</button></div>
+              <div class="card-item"><span>解锁全区域地图<small>发碎片 + 置 Flag + 自动重载</small></span><button class="btn gold" data-msg="已模拟复合事务解锁全地图并原地刷新">执行并刷新</button></div>
+            </div>
+            <div>
+              <div class="card-item"><span>身体常驻星光<small>玩家专属 SpEffect</small></span><div class="sw on"></div></div>
+              <div class="card-item"><span>附魔时长倍乘<small>仅改玩家实例计时器</small></span><div class="range-row"><input type="range" min="1" max="10" step="1" value="3" data-u="x" /><b>3x</b></div></div>
+              <div class="card-item"><span>复活已击杀 Boss<small>重置 Flag 并传至雾门前</small></span><button class="btn gold" data-msg="模拟选择 Boss 并自动传送至雾门前刷新">选择 Boss</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="placeholder" class="hidden" style="padding:70px 20px;text-align:center;color:var(--muted)">
+        <h3 id="phTitle" style="color:var(--text);margin-bottom:8px"></h3>
+        <p>该模块已通过独立 Seam 预留位置，本阶段不实现；隐藏时零加载、零轮询。</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <h3>管理套件模块</h3>
+    <p>取消勾选即可隐藏不需要的模块，释放侧栏空间与后台开销。</p>
+    <div class="mrow"><span>存档管理（ER-Save）</span><div class="sw on" data-mod="saves"></div></div>
+    <div class="mrow"><span>Mod 管理（ME3）</span><div class="sw on" data-mod="mods"></div></div>
+    <div class="mrow"><span>抗性档案（EldenData）</span><div class="sw on" data-mod="compendium"></div></div>
+    <div style="margin-top:14px;text-align:right"><button class="btn gold" id="closeMod">完成</button></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const toast = m => { const t=document.getElementById("toast"); t.textContent=m; t.classList.add("show"); clearTimeout(window.__t); window.__t=setTimeout(()=>t.classList.remove("show"),1800); };
+document.querySelectorAll(".sw:not([data-mod])").forEach(s => s.onclick = () => { s.classList.toggle("on"); toast(s.classList.contains("on") ? "已开启" : "已关闭并回滚"); });
+document.querySelectorAll('input[type="range"]').forEach(r => r.oninput = () => r.nextElementSibling.textContent = r.value + r.dataset.u);
+document.querySelectorAll("[data-msg]").forEach(b => b.onclick = () => toast(b.dataset.msg));
+document.getElementById("rollback").onclick = () => { document.querySelectorAll(".sw:not([data-mod])").forEach(s=>s.classList.remove("on")); toast("已逆序回滚全部临时开关"); };
+document.getElementById("search").addEventListener("input", e => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll(".card").forEach(c => {
+    const match = !q || (c.textContent + " " + c.dataset.kw).toLowerCase().includes(q);
+    c.style.display = match ? "" : "none";
+  });
+});
+document.querySelectorAll("[data-tab]").forEach(t => t.onclick = () => {
+  document.querySelectorAll("[data-tab]").forEach(x => x.classList.remove("active"));
+  t.classList.add("active");
+  const isT = t.dataset.tab === "trainer";
+  document.getElementById("grid").classList.toggle("hidden", !isT);
+  document.getElementById("placeholder").classList.toggle("hidden", isT);
+  document.getElementById("phTitle").textContent = t.textContent.trim();
+});
+document.getElementById("openMod").onclick = () => document.getElementById("modal").classList.add("open");
+document.getElementById("closeMod").onclick = () => document.getElementById("modal").classList.remove("open");
+document.querySelectorAll("[data-mod]").forEach(s => s.onclick = () => {
+  s.classList.toggle("on");
+  document.getElementById("m-" + s.dataset.mod).classList.toggle("hidden", !s.classList.contains("on"));
+});
+</script>
+</body>
+</html>
