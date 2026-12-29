@@ -1,0 +1,31 @@
+[workspace]
+
+[package]
+name = "er_agent"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+er-protocol = { path = "../crates/er-protocol" }
+eldenring = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+opt-level = "z"
+strip = true
+codegen-units = 1
