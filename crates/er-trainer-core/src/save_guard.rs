@@ -52,28 +52,51 @@ impl RollingFileSaveAdapter {
         self
     }
 
-    /// Auto-discovers the first `%APPDATA%\EldenRing\<steam_id>\ER0000.sl2`.
+    /// Auto-discovers the most recently modified `%APPDATA%\EldenRing\<steam_id>\ER0000.sl2`.
     pub fn discover_default() -> Option<Self> {
         let appdata = std::env::var_os("APPDATA")?;
         let er_dir = PathBuf::from(appdata).join("EldenRing");
-        let entries = fs::read_dir(&er_dir).ok()?;
+        Self::discover_latest_in_dir(&er_dir)
+    }
+
+    pub(crate) fn discover_latest_in_dir(er_dir: &Path) -> Option<Self> {
+        let entries = fs::read_dir(er_dir).ok()?;
+        let mut best: Option<(Option<SystemTime>, PathBuf, PathBuf)> = None;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                let candidate = path.join("ER0000.sl2");
-                if candidate.is_file() {
-                    let backup_dir = path.join("er_toolkit_backups");
-                    return Some(Self::new(candidate, backup_dir, 10));
-                }
+            if !path.is_dir() {
+                continue;
+            }
+            let candidate = path.join("ER0000.sl2");
+            if !candidate.is_file() {
+                continue;
+            }
+            let modified = fs::metadata(&candidate).and_then(|m| m.modified()).ok();
+            let replace = match &best {
+                None => true,
+                Some((best_mod, _, _)) => match (modified, *best_mod) {
+                    (Some(m), Some(bm)) => m > bm,
+                    (Some(_), None) => true,
+                    _ => false,
+                },
+            };
+            if replace {
+                let backup_dir = path.join("er_toolkit_backups");
+                best = Some((modified, candidate, backup_dir));
             }
         }
-        None
+        best.map(|(_, save_file, backup_dir)| Self::new(save_file, backup_dir, 10))
+    }
+
+    fn is_managed_backup_name(name: &std::ffi::OsStr) -> bool {
+        name.to_str()
+            .is_some_and(|s| s.starts_with("ER0000_") && s.ends_with(".sl2"))
     }
 
     fn prune_old_backups(dir: &Path, keep: usize) -> Result<(), std::io::Error> {
         let mut files: Vec<_> = fs::read_dir(dir)?
             .flatten()
-            .filter(|e| e.path().is_file())
+            .filter(|e| e.path().is_file() && Self::is_managed_backup_name(&e.file_name()))
             .collect();
         if files.len() <= keep {
             return Ok(());
@@ -89,11 +112,11 @@ impl RollingFileSaveAdapter {
 
 impl SaveGuard for RollingFileSaveAdapter {
     fn backup_before_mutation(&self, reason: &str) -> Result<String, GuardError> {
+        let mut guard = self.last_backup.lock().unwrap_or_else(|e| e.into_inner());
         if !self.save_file.is_file() {
             return Err(GuardError::SaveNotFound);
         }
-        if let Ok(guard) = self.last_backup.lock()
-            && self.min_interval > Duration::ZERO
+        if self.min_interval > Duration::ZERO
             && guard.is_some_and(|t| t.elapsed() < self.min_interval)
         {
             return Ok("throttled".to_string());
@@ -110,10 +133,13 @@ impl SaveGuard for RollingFileSaveAdapter {
             .collect();
         let file_name = format!("ER0000_{ts_ms}_{safe_reason}.sl2");
         let dest = self.backup_dir.join(&file_name);
-        fs::copy(&self.save_file, &dest)?;
-        if let Ok(mut guard) = self.last_backup.lock() {
-            *guard = Some(Instant::now());
+        let tmp = self.backup_dir.join(format!("{file_name}.tmp"));
+        fs::copy(&self.save_file, &tmp)?;
+        if let Err(e) = fs::rename(&tmp, &dest) {
+            let _ = fs::remove_file(&tmp);
+            return Err(GuardError::Io(e));
         }
+        *guard = Some(Instant::now());
         let _ = Self::prune_old_backups(&self.backup_dir, self.keep_latest);
         Ok(dest.to_string_lossy().into_owned())
     }
@@ -171,6 +197,49 @@ mod tests {
         assert!(Path::new(&p2).is_file());
         assert!(Path::new(&p3).is_file());
         assert_eq!(fs::read_dir(&backups).unwrap().count(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discover_latest_picks_newest_save_across_accounts() {
+        let dir = temp_test_dir("latest");
+        let acc_old = dir.join("1111");
+        let acc_new = dir.join("2222");
+        fs::create_dir_all(&acc_old).unwrap();
+        fs::create_dir_all(&acc_new).unwrap();
+        fs::write(acc_old.join("ER0000.sl2"), b"old").unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        fs::write(acc_new.join("ER0000.sl2"), b"new").unwrap();
+
+        let adapter = RollingFileSaveAdapter::discover_latest_in_dir(&dir).unwrap();
+        assert_eq!(adapter.save_file, acc_new.join("ER0000.sl2"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_preserves_unrelated_files() {
+        let dir = temp_test_dir("prune_filter");
+        let save = dir.join("ER0000.sl2");
+        let backups = dir.join("backups");
+        fs::write(&save, b"save").unwrap();
+        fs::create_dir_all(&backups).unwrap();
+        let note = backups.join("README.txt");
+        let other = backups.join("notes.bak");
+        fs::write(&note, b"keep").unwrap();
+        fs::write(&other, b"keep").unwrap();
+
+        let adapter = RollingFileSaveAdapter::new(save, backups.clone(), 1)
+            .with_min_interval(Duration::ZERO);
+        let p1 = adapter.backup_before_mutation("first").unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        let p2 = adapter.backup_before_mutation("second").unwrap();
+
+        assert!(!Path::new(&p1).exists());
+        assert!(Path::new(&p2).is_file());
+        assert!(note.is_file());
+        assert!(other.is_file());
 
         let _ = fs::remove_dir_all(&dir);
     }

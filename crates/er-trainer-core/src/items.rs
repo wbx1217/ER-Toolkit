@@ -311,34 +311,7 @@ impl ItemSpec {
     }
 }
 
-const ILLEGAL_ITEM_IDS: &[u32] = &[
-    0x101DD050, // Deathbed Smalls (cut)
-    0x101DD051,
-    0x101DC880, // Brave's cut armor set
-    0x101DC881,
-    0x101DC882,
-    0x101DC883,
-];
-
-pub fn validate_item_gib(item_id: u32, count: u32, upgrade: u8) -> Result<(), &'static str> {
-    if item_id == 0 {
-        return Err("无效的物品 ID");
-    }
-    if ILLEGAL_ITEM_IDS.contains(&item_id) {
-        return Err("已拦截废案/异常物品");
-    }
-    let category = item_id >> 28;
-    if !matches!(category, 0 | 1 | 2 | 4 | 8) {
-        return Err("不支持的物品类别");
-    }
-    if !(1..=999).contains(&count) {
-        return Err("物品数量必须在 1~999 之间");
-    }
-    if upgrade > 25 {
-        return Err("强化等级不能超过 +25");
-    }
-    Ok(())
-}
+pub use er_protocol::validate_item_gib;
 
 pub struct ItemCatalog {
     items: Vec<ItemSpec>,

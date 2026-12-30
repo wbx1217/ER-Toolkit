@@ -74,16 +74,8 @@ fn main() -> ExitCode {
     pass(
         "telemetry",
         &format!(
-            "in_world={} hp={}/{} fp={}/{} sp={}/{} lv={} runes={} scadu={} ash={} time={:02}:{:02} pos=({:.1},{:.1},{:.1})",
+            "in_world={} scadu={} ash={} time={:02}:{:02} pos=({:.1},{:.1},{:.1})",
             initial.in_world,
-            initial.hp,
-            initial.max_hp,
-            initial.fp,
-            initial.max_fp,
-            initial.stamina,
-            initial.max_stamina,
-            initial.level,
-            initial.runes,
             initial.scadutree_blessing,
             initial.spirit_ash_blessing,
             initial.time_hour,
@@ -175,6 +167,7 @@ fn main() -> ExitCode {
     // Extra action protocol checks only when running against fake_hook (--mock)
     if std::env::args().any(|a| a == "--mock") {
         for act in [
+            ActionCommand::AddRunes(100_000),
             ActionCommand::UnlockMap { region_id: 0 },
             ActionCommand::UnlockGrace {
                 grace_id: 0,
@@ -197,7 +190,10 @@ fn main() -> ExitCode {
                 return fail("mock_action", &e.to_string());
             }
         }
-        pass("mock_actions", "UnlockMap, UnlockGrace, ItemGib, WarpBlock");
+        pass(
+            "mock_actions",
+            "AddRunes, UnlockMap, UnlockGrace, ItemGib, WarpBlock",
+        );
     }
 
     let after = match service.telemetry() {

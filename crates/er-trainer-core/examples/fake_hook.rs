@@ -4,8 +4,8 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use er_protocol::{
-    ActionCommand, HookRequest, HookResponse, FeatureCapability, FeatureId, FeatureValue,
-    PIPE_NAME, TelemetrySnapshot, ids, read_frame, write_frame,
+    ActionCommand, FeatureCapability, FeatureId, FeatureValue, HookRequest, HookResponse,
+    PIPE_NAME, TelemetrySnapshot, ids, pickup_mask, read_frame, write_frame,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
@@ -121,28 +121,13 @@ fn load_initial_snapshot() -> TelemetrySnapshot {
         snap.player_speed = 1.0;
         snap.buff_duration_mult = 1.0;
         snap.light_mode = 0;
+        snap.auto_pickup_mask = pickup_mask::DEFAULT;
         println!("[fake_hook] loaded fixture {}", fixture.display());
         return snap;
     }
     println!("[fake_hook] using default mock telemetry");
     TelemetrySnapshot {
         in_world: true,
-        hp: 1900,
-        max_hp: 1900,
-        fp: 220,
-        max_fp: 260,
-        stamina: 160,
-        max_stamina: 160,
-        level: 150,
-        runes: 482_500,
-        vigor: 60,
-        mind: 35,
-        endurance: 35,
-        strength: 40,
-        dexterity: 40,
-        intelligence: 10,
-        faith: 25,
-        arcane: 10,
         scadutree_blessing: 12,
         spirit_ash_blessing: 7,
         time_hour: 14,
@@ -155,6 +140,9 @@ fn load_initial_snapshot() -> TelemetrySnapshot {
         block_id: 0,
         damage_out_mult: 1.0,
         damage_in_mult: 1.0,
+        auto_pickup_range: 2.0,
+        auto_pickup_mask: pickup_mask::DEFAULT,
+        session_id: 0,
     }
 }
 
@@ -173,8 +161,14 @@ fn capabilities() -> Vec<FeatureCapability> {
         ids::NO_RUNE_LOSS,
         ids::OUTGOING_DAMAGE_MULT,
         ids::INCOMING_DAMAGE_MULT,
+        ids::PARRY_ASSIST,
+        ids::FULL_FRAME_PARRY,
         ids::FREEZE_TIME,
         ids::PLAYER_SPEED,
+        ids::AUTO_PICKUP,
+        ids::AUTO_PICKUP_RANGE,
+        ids::AUTO_PICKUP_SKIP_MINE_STONES,
+        ids::AUTO_PICKUP_MASK,
         ids::SHOW_ALL_MAPS,
         ids::SHOW_ALL_GRACES,
         ids::FORCE_FAST_TRAVEL,
@@ -185,13 +179,22 @@ fn capabilities() -> Vec<FeatureCapability> {
         ids::SCADUTREE_BLESSING,
         ids::SPIRIT_ASH_BLESSING,
     ];
-    all.into_iter()
+    let mut caps: Vec<FeatureCapability> = all
+        .into_iter()
         .map(|id| FeatureCapability {
             id,
             available: true,
             reason: None,
         })
-        .collect()
+        .collect();
+    for reserved in [ids::STEALTH_MODE, ids::INFINITE_GREAT_RUNE] {
+        caps.push(FeatureCapability {
+            id: reserved,
+            available: false,
+            reason: Some("即将支持".into()),
+        });
+    }
+    caps
 }
 
 fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
@@ -202,6 +205,8 @@ fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
     snap.light_mode = 0;
     snap.damage_out_mult = 1.0;
     snap.damage_in_mult = 1.0;
+    snap.auto_pickup_range = 2.0;
+    snap.auto_pickup_mask = pickup_mask::DEFAULT;
 }
 
 fn handle(
@@ -238,6 +243,14 @@ fn handle(
                 snap.player_speed = s.clamp(0.5, 4.0);
                 HookResponse::Ack
             }
+            (ids::AUTO_PICKUP_RANGE, FeatureValue::Float(r)) => {
+                snap.auto_pickup_range = if r.is_finite() { r.clamp(1.0, 10.0) } else { 2.0 };
+                HookResponse::Ack
+            }
+            (ids::AUTO_PICKUP_MASK, FeatureValue::Int(m)) => {
+                snap.auto_pickup_mask = (m as u8) & pickup_mask::ALL;
+                HookResponse::Ack
+            }
             (ids::LIGHT_MODE, FeatureValue::Int(m)) => {
                 snap.light_mode = m.clamp(0, 3) as u8;
                 HookResponse::Ack
@@ -254,10 +267,7 @@ fn handle(
                 snap.damage_in_mult = m.clamp(0.0, 100.0);
                 HookResponse::Ack
             }
-            (ids::RUNES, FeatureValue::Int(v)) => {
-                snap.runes = v.clamp(0, 999_999_999) as u32;
-                HookResponse::Ack
-            }
+            (ids::RUNES, FeatureValue::Int(_)) => HookResponse::Ack,
             (ids::SCADUTREE_BLESSING, FeatureValue::Int(v)) => {
                 snap.scadutree_blessing = v.clamp(0, 20) as u8;
                 HookResponse::Ack
@@ -312,7 +322,8 @@ fn handle(
                 rollback(toggles, snap);
                 HookResponse::Ack
             }
-            ActionCommand::UnlockMap { .. }
+            ActionCommand::AddRunes(_)
+            | ActionCommand::UnlockMap { .. }
             | ActionCommand::UnlockGrace { .. }
             | ActionCommand::ItemGib { .. } => HookResponse::Ack,
         },

@@ -163,6 +163,14 @@ impl<T: TrainerTransport, S: SaveGuard> TrainerService<T, S> {
         }
     }
 
+    pub fn capabilities(&self) -> Result<Vec<er_protocol::FeatureCapability>, TrainerError> {
+        match self.transport.send(HookRequest::GetCapabilities)? {
+            HookResponse::Capabilities(caps) => Ok(caps),
+            HookResponse::Error(msg) => Err(TrainerError::Hook(msg)),
+            _ => Err(TrainerError::Hook("游戏返回了异常数据".into())),
+        }
+    }
+
     pub fn query_event_flags(&self, flags: Vec<u32>) -> Result<Vec<(u32, bool)>, TrainerError> {
         match self.transport.send(HookRequest::QueryEventFlags(flags))? {
             HookResponse::EventFlags(res) => Ok(res),
@@ -225,6 +233,29 @@ mod tests {
                 .any(|f| f.id == ids::SCADUTREE_BLESSING)
         );
         assert!(reg.search("跑图").iter().any(|f| f.id == ids::PLAYER_SPEED));
+        assert!(reg.search("自动拾取").iter().any(|f| f.id == ids::AUTO_PICKUP));
+        assert!(
+            reg.search("矿洞锻造石")
+                .iter()
+                .any(|f| f.id == ids::AUTO_PICKUP_SKIP_MINE_STONES)
+        );
+        assert!(
+            reg.search("战利品")
+                .iter()
+                .any(|f| f.id == ids::AUTO_PICKUP_MASK)
+        );
+        assert!(
+            reg.search("光点")
+                .iter()
+                .any(|f| f.id == ids::AUTO_PICKUP_MASK)
+        );
+        assert!(reg.search("弹反").iter().any(|f| f.id == ids::PARRY_ASSIST));
+        assert!(reg.search("parry").iter().any(|f| f.id == ids::PARRY_ASSIST));
+        assert!(
+            reg.search("全帧弹反")
+                .iter()
+                .any(|f| f.id == ids::FULL_FRAME_PARRY)
+        );
         assert_eq!(reg.search("").len(), reg.all().len());
     }
 
