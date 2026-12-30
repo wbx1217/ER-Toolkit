@@ -1,15 +1,19 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use er_protocol::ActionCommand;
-use er_trainer_core::{ItemCatalog, ItemCategory, WeaponType};
+use er_trainer_core::{ItemCategory, WeaponType};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::collapsible::Collapsible;
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::catalog::SharedCatalogs;
 use crate::ipc::{ClientSnapshot, TrainerClient};
-use crate::shell::{Palette, action_btn, icon, seg_item, segmented_shell, tab_pill};
+use crate::shell::{
+    MAX_VISIBLE_ROWS, Palette, action_btn, fav_star_btn, icon, seg_item, segmented_shell, tab_pill,
+    table_card_shell,
+};
 
 pub struct ItemViewState {
     pub category: Option<ItemCategory>,
@@ -20,12 +24,18 @@ pub struct ItemViewState {
     pub upgrade: u8,
     pub infusion: u8,
     pub favorites: HashSet<u32>,
-    pub catalog: ItemCatalog,
+    pub catalogs: Arc<SharedCatalogs>,
+    pub localized_names: HashMap<u32, String>,
+    pub cache_ready: bool,
     pub cached_indices: Vec<usize>,
 }
 
-impl Default for ItemViewState {
-    fn default() -> Self {
+impl ItemViewState {
+    pub fn new(
+        catalogs: Arc<SharedCatalogs>,
+        favorites: HashSet<u32>,
+        localized_names: HashMap<u32, String>,
+    ) -> Self {
         Self {
             category: None,
             weapon_type: None,
@@ -34,14 +44,22 @@ impl Default for ItemViewState {
             quantity: 10,
             upgrade: 0,
             infusion: 0,
-            favorites: HashSet::new(),
-            catalog: ItemCatalog::new(),
+            favorites,
+            catalogs,
+            localized_names,
+            cache_ready: false,
             cached_indices: Vec::new(),
         }
     }
-}
 
-impl ItemViewState {
+    pub fn display_name<'a>(&'a self, id: u32, fallback: &'a str) -> &'a str {
+        self.localized_names
+            .get(&id)
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+            .unwrap_or(fallback)
+    }
+
     pub fn rebuild_cache(&mut self, query: &str) {
         let q = query.trim().to_lowercase();
         let wt_filter = if self.category == Some(ItemCategory::Weapon) {
@@ -49,9 +67,8 @@ impl ItemViewState {
         } else {
             None
         };
-        let mut indices: Vec<usize> = self
-            .catalog
-            .all()
+        let all = self.catalogs.items().all();
+        let mut indices: Vec<usize> = all
             .iter()
             .enumerate()
             .filter(|(_, i)| self.category.is_none_or(|c| i.category == c))
@@ -60,7 +77,9 @@ impl ItemViewState {
                 if q.is_empty() {
                     return true;
                 }
-                if i.name.to_lowercase().contains(&q)
+                let zh = self.display_name(i.id, &i.name);
+                if zh.to_lowercase().contains(&q)
+                    || i.name.to_lowercase().contains(&q)
                     || i.category.label().to_lowercase().contains(&q)
                     || i.keywords.to_lowercase().contains(&q)
                 {
@@ -74,10 +93,10 @@ impl ItemViewState {
             .map(|(idx, _)| idx)
             .collect();
 
-        let all = self.catalog.all();
         let favs = &self.favorites;
         indices.sort_by_key(|&idx| !favs.contains(&all[idx].id));
         self.cached_indices = indices;
+        self.cache_ready = true;
     }
 }
 
@@ -97,7 +116,6 @@ const INFUSIONS: [(u8, &str); 13] = [
     (12, "神秘"),
 ];
 
-const MAX_VISIBLE_ROWS: usize = 120;
 const MIN_NAME_W: f32 = 140.0;
 
 pub enum ItemFilterUpdate {
@@ -134,7 +152,7 @@ pub fn render(
     on_update: impl Fn(ItemFilterUpdate, &mut App) + 'static + Clone,
 ) -> impl IntoElement {
     let in_world = snap.connected && snap.telemetry.in_world;
-    let all_items = view.catalog.all();
+    let all_items = view.catalogs.items().all();
     let total_filtered = view.cached_indices.len();
     let pad = if main_w >= 560.0 { 20.0 } else { 12.0 };
     let content_w = (main_w - pad * 2.0).max(260.0);
@@ -234,7 +252,7 @@ pub fn render(
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if active_wt { p.accent } else { p.text })
-                    .cursor_pointer()
+                    
                     .hover(|s| s.bg(p.surface_hover))
                     .active(|s| s.bg(p.surface_active))
                     .on_click(move |_, _, cx| cb_menu(ItemFilterUpdate::ToggleWeaponMenu, cx))
@@ -296,7 +314,7 @@ pub fn render(
                     } else {
                         p.text_secondary
                     })
-                    .cursor_pointer()
+                    
                     .hover(|s| s.bg(p.surface_hover))
                     .active(|s| s.bg(p.surface_active))
                     .on_click(move |_, _, cx| cb_inf(ItemFilterUpdate::ToggleInfusion, cx))
@@ -354,7 +372,7 @@ pub fn render(
                             .whitespace_nowrap()
                             .text_xs()
                             .text_color(p.accent)
-                            .cursor_pointer()
+                            
                             .hover(|s| s.bg(p.accent_soft))
                             .px(px(6.0))
                             .py(px(1.0))
@@ -381,7 +399,7 @@ pub fn render(
                         .bg(if active { p.accent_soft } else { p.bg })
                         .text_xs()
                         .text_color(if active { p.accent } else { p.text_secondary })
-                        .cursor_pointer()
+                        
                         .hover(|s| s.bg(p.surface_hover))
                         .active(|s| s.bg(p.surface_active))
                         .on_click(move |_, _, cx| cb(ItemFilterUpdate::WeaponType(Some(wt)), cx))
@@ -590,7 +608,7 @@ pub fn render(
                 .items_center()
                 .justify_center()
                 .whitespace_nowrap()
-                .child("强化等级"),
+                .child("规格"),
         )
         .child(
             div()
@@ -641,7 +659,7 @@ pub fn render(
             } else {
                 0
             };
-            let item_name = item.name.clone();
+            let item_name = view.display_name(item_id, &item.name).to_string();
             let c_add = client.clone();
             let cb_fav = on_update.clone();
 
@@ -689,34 +707,16 @@ pub fn render(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .id(("item-fav", item_id as usize))
-                                    .flex_shrink_0()
-                                    .p(px(2.0))
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(p.surface_active))
-                                    .on_click(move |_, _, cx| {
-                                        cb_fav(ItemFilterUpdate::ToggleFavorite(item_id), cx)
-                                    })
-                                    .child(icon(
-                                        if fav {
-                                            IconName::StarFill
-                                        } else {
-                                            IconName::Star
-                                        },
-                                        13.0,
-                                        if fav { p.amber } else { p.muted },
-                                    )),
-                            )
+                            .child(fav_star_btn(("item-fav", item_id as usize), fav, p, move |cx| {
+                                cb_fav(ItemFilterUpdate::ToggleFavorite(item_id), cx)
+                            }))
                             .child(
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text)
                                     .truncate()
-                                    .child(item.name.clone()),
+                                    .child(item_name.clone()),
                             ),
                     )
                     .child(
@@ -781,14 +781,16 @@ pub fn render(
                                 in_world,
                                 p,
                                 move |_| {
-                                    c_add.run_action(ActionCommand::ItemGib {
-                                        item_id,
-                                        count,
-                                        upgrade,
-                                        ash_of_war: None,
-                                        infusion,
-                                    });
-                                    c_add.show_toast(format!("已添加 {item_name}"));
+                                    c_add.run_action_with_toast(
+                                        ActionCommand::ItemGib {
+                                            item_id,
+                                            count,
+                                            upgrade,
+                                            ash_of_war: None,
+                                            infusion,
+                                        },
+                                        format!("已添加 {item_name}"),
+                                    );
                                 },
                             )),
                     ),
@@ -796,65 +798,16 @@ pub fn render(
         }
     }
 
-    let mut table_card = div()
-        .flex_1()
-        .min_h_0()
-        .mx(px(pad))
-        .mb_3()
-        .rounded_lg()
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .id("item-table-inner")
-                .overflow_x_scroll()
-                .child(thead)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w(px(min_table_w))
-                        .overflow_y_scrollbar()
-                        .child(rows),
-                ),
-        );
-
-    if total_filtered > MAX_VISIBLE_ROWS {
-        table_card = table_card.child(
-            div()
-                .flex_shrink_0()
-                .w_full()
-                .rounded_bl(px(7.0))
-                .rounded_br(px(7.0))
-                .px_3()
-                .py(px(6.0))
-                .bg(p.bg)
-                .border_t_1()
-                .border_color(p.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .text_xs()
-                .text_color(p.muted)
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .child(format!("已显示前 {MAX_VISIBLE_ROWS} 项（共 {total_filtered} 项）")),
-                )
-                .when(content_w >= 460.0, |d| {
-                    d.child(div().whitespace_nowrap().child("输入关键词缩小范围"))
-                }),
-        );
-    }
+    let table_card = table_card_shell(
+        "item-table-inner",
+        pad,
+        min_table_w,
+        content_w,
+        total_filtered,
+        thead,
+        rows,
+        p,
+    );
 
     div()
         .flex()

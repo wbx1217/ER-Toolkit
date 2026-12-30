@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use er_protocol::{ActionCommand, FeatureId, ids};
-use er_trainer_core::FeatureRegistry;
+use er_protocol::{ActionCommand, FeatureId, ids, pickup_mask};
+use er_trainer_core::{
+    ControlKind, FeatureCategory, FeatureRegistry, scadutree_tooltip, spirit_ash_tooltip,
+};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::collapsible::Collapsible;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable, Size};
@@ -14,27 +16,31 @@ use gpui_kit::*;
 use crate::hotkeys::HotkeyMode;
 use crate::ipc::{ClientSnapshot, TrainerClient};
 use crate::shell::{
-    Palette, action_btn, action_btn_warning, icon, kbd_badge, seg_item, segmented_shell,
-    warp_to_saved_slot,
+    CellEdges, Palette, ToggleBadge, action_btn, action_btn_warning, collapsible_card,
+    collapsible_card_with_right, count_light_mods, count_pickup_mods, icon, is_valid_pos,
+    list_row, list_row_bordered, seg_item, segmented_shell, toggle_chip, toggle_row,
+    two_line_tooltip, warp_to_saved_slot, whole_cell_toggle,
 };
 
-pub const CARD_KEYS: [&str; 5] = ["combat", "effects", "stats", "world", "travel"];
-
-const COMBAT_IDS: [FeatureId; 11] = [
-    ids::GOD_MODE,
-    ids::INF_HP,
-    ids::INF_FP,
-    ids::INF_STAMINA,
-    ids::INF_GOODS,
-    ids::INF_ARROWS,
-    ids::ONE_HIT_KILL,
-    ids::HORSE_NO_DEAD,
-    ids::IMMUNE_STATUS,
-    ids::DISABLE_ENEMY_AI,
-    ids::NO_RUNE_LOSS,
+pub const CARD_KEYS: [&str; 7] = [
+    "core", "advanced", "pickup", "stats", "light", "world", "travel",
 ];
-const DMG_OUT_KW: &str = "伤害倍率 增伤 shanghai damage beilv";
-const DMG_IN_KW: &str = "受伤倍率 减伤 承伤 shoushang defense beilv";
+
+const CORE_SW_IDS: [&str; 10] = [
+    "sw-core-0",
+    "sw-core-1",
+    "sw-core-2",
+    "sw-core-3",
+    "sw-core-4",
+    "sw-core-5",
+    "sw-core-6",
+    "sw-core-7",
+    "sw-core-8",
+    "sw-core-9",
+];
+const ADV_SW_IDS: [&str; 3] = ["sw-adv-0", "sw-adv-1", "sw-adv-2"];
+const DMG_OUT_KW: &str = "伤害倍率 增伤 shanghai damage beilv gongji 倍率 输出";
+const DMG_IN_KW: &str = "受伤倍率 减伤 承伤 shoushang defense beilv jianshang";
 
 pub const CONFIRM_MAPS: u8 = 1;
 pub const CONFIRM_GRACES: u8 = 2;
@@ -69,292 +75,44 @@ impl Default for TrainerViewState {
 }
 
 pub fn card_matches_query(card_key: &str, query: &str, registry: &FeatureRegistry) -> bool {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return true;
-    }
     match card_key {
-        "combat" => {
-            DMG_OUT_KW.contains(&q)
-                || DMG_IN_KW.contains(&q)
-                || COMBAT_IDS.iter().any(|&fid| {
-                    registry.get(fid).is_some_and(|s| {
-                        s.title.to_lowercase().contains(&q)
-                            || s.keywords.to_lowercase().contains(&q)
-                    })
-                })
+        "core" => registry.card_matches(FeatureCategory::CombatCore, query, "核心 战斗"),
+        "advanced" => registry.card_matches(FeatureCategory::CombatAdvanced, query, "进阶 弹反"),
+        "pickup" => registry.card_matches(FeatureCategory::AutoPickup, query, "自动拾取 捡 范围"),
+        "stats" => {
+            registry.card_matches(FeatureCategory::Stats, query, "角色 卢恩 庇佑 大卢恩 dlc")
         }
-        "stats" => "角色 数值 卢恩 等级 幽影树 灵灰 庇佑 dlc luen youyingshu linghui".contains(&q),
-        "world" => {
-            "时间 移速 移动速度 奔跑 跑图 锁定时间 白天 夜晚 清晨 正午 黄昏 深夜 shijian yisu sudu"
-                .contains(&q)
-        }
-        "travel" => {
-            "传送 坐标 位置 保存 书签 槽 覆盖 地图 赐福 解锁 全地图 全赐福 ditu cifu map grace chuansong zuobiao"
-                .contains(&q)
-        }
-        "effects" => {
-            "特效 星光 提灯 照明石 辉光石 哨兵火把 显隐 隐身 黑刀 照明 附魔 附魔时长 永久 buff xingguang tideng zhaomingshi shaobing fumo"
-                .contains(&q)
-        }
+        "light" => registry.card_matches(FeatureCategory::LightAndBuff, query, "辉光石 附魔 照明"),
+        "world" => registry.card_matches(FeatureCategory::World, query, "清晨 正午 黄昏 深夜"),
+        "travel" => registry.card_matches(
+            FeatureCategory::Travel,
+            query,
+            "传送 坐标 位置 保存 书签 槽 覆盖 解锁 全地图 全赐福 zuobiao",
+        ),
         _ => true,
     }
 }
 
-fn mini_vital(
-    label: &'static str,
-    current: i32,
-    max: i32,
-    color: Hsla,
-    p: Palette,
-) -> impl IntoElement {
-    let ratio = if max > 0 {
-        (current as f32 / max as f32).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    div()
-        .flex_1()
-        .min_w(px(90.0))
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().text_xs().text_color(p.text_secondary).child(label))
-        .child(
-            div()
-                .flex_1()
-                .h(px(5.0))
-                .rounded_full()
-                .bg(p.track)
-                .overflow_hidden()
-                .child(div().h_full().w(relative(ratio)).rounded_full().bg(color)),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text)
-                .child(if max > 0 {
-                    format!("{current}")
-                } else {
-                    "—".into()
-                }),
-        )
-}
-
-#[derive(Clone, Copy)]
-pub struct CellEdges {
-    pub half: bool,
-    pub right: bool,
-    pub bottom: bool,
-}
-
-fn list_row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
-    list_row_bordered(id, p, true)
-}
-
-fn list_row_bordered(id: impl Into<ElementId>, p: Palette, bottom: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .flex_wrap()
-        .gap_2()
-        .px_3()
-        .py(px(6.0))
-        .border_color(p.border_subtle)
-        .when(bottom, |d| d.border_b_1())
-        .hover(|s| s.bg(p.surface_hover))
-}
-
-/// Whole-cell clickable toggle: inner `Switch` has no competing `on_change`.
-pub fn whole_cell_toggle(
-    spec: (&'static str, FeatureId, &'static str, Option<&'static str>),
-    checked: bool,
-    enabled: bool,
-    client: TrainerClient,
-    p: Palette,
-    edges: CellEdges,
-) -> impl IntoElement {
-    let (id_str, feature_id, label, hotkey) = spec;
-    let mut left = div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .min_w_0()
-        .child(
-            div()
-                .text_xs()
-                .text_color(if enabled { p.text } else { p.muted })
-                .truncate()
-                .child(label),
-        );
-    if let Some(hk) = hotkey {
-        left = left.child(kbd_badge(hk, p));
+fn feature_badge(
+    id: FeatureId,
+    in_world: bool,
+    snap: &ClientSnapshot,
+) -> Option<ToggleBadge> {
+    if matches!(id, ids::STEALTH_MODE | ids::INFINITE_GREAT_RUNE) {
+        return Some(ToggleBadge::Reserved);
     }
-
-    let mut cell = div()
-        .id(("tog-cell", feature_id.0 as usize))
-        .min_w_0()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_3()
-        .py(px(6.0))
-        .border_color(p.border_subtle)
-        .child(left)
-        .child(
-            Switch::new(id_str)
-                .with_size(Size::Small)
-                .tab_stop(false)
-                .checked(checked)
-                .disabled(!enabled)
-                .color(p.green),
-        );
-
-    cell = if edges.half {
-        cell.w(relative(0.5))
-    } else {
-        cell.w_full()
-    };
-    if edges.right {
-        cell = cell.border_r_1();
+    if in_world && !snap.is_feature_available(id) {
+        return Some(ToggleBadge::Unavailable);
     }
-    if edges.bottom {
-        cell = cell.border_b_1();
-    }
-    if enabled {
-        cell = cell
-            .cursor_pointer()
-            .hover(|s| s.bg(p.surface_hover))
-            .active(|s| s.bg(p.surface_active))
-            .on_click(move |_, _, cx| {
-                client.set_bool(feature_id, !checked);
-                cx.refresh_windows();
-            });
-    }
-    cell
+    None
 }
 
-fn toggle_row(
-    spec: (&'static str, FeatureId, &'static str, Option<&'static str>),
-    checked: bool,
-    enabled: bool,
-    client: TrainerClient,
-    p: Palette,
-) -> impl IntoElement {
-    whole_cell_toggle(
-        spec,
-        checked,
-        enabled,
-        client,
-        p,
-        CellEdges {
-            half: false,
-            right: false,
-            bottom: true,
-        },
-    )
-}
-
-fn collapsible_card(
-    meta: (&'static str, IconName, &'static str),
-    badge: Option<String>,
-    open: bool,
-    p: Palette,
-    body: impl IntoElement,
-    on_toggle: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    let (card_key, ic, title) = meta;
-    let mut header_left = div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(icon(ic, 13.0, p.text_secondary))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_secondary)
-                .child(title),
-        );
-    if let Some(b) = badge {
-        header_left = header_left.child(
-            div()
-                .h(px(18.0))
-                .px(px(6.0))
-                .rounded_sm()
-                .bg(if open { p.track } else { p.accent_soft })
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if open { p.text_secondary } else { p.accent })
-                .child(b),
-        );
-    }
-
-    let header = div()
-        .id(("card-hdr", card_key.as_ptr() as usize))
-        .w_full()
-        .h(px(34.0))
-        .rounded_tl(px(7.0))
-        .rounded_tr(px(7.0))
-        .when(!open, |d| d.rounded_bl(px(7.0)).rounded_br(px(7.0)))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_3()
-        .bg(p.bg)
-        .border_b_1()
-        .border_color(if open {
-            p.border
-        } else {
-            rgba(0x00000000).into()
-        })
-        .cursor_pointer()
-        .hover(|s| s.bg(p.surface_hover))
-        .active(|s| s.bg(p.surface_active))
-        .on_click(move |_, _, cx| on_toggle(cx))
-        .child(header_left)
-        .child(icon(
-            if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            },
-            13.0,
-            p.muted,
-        ));
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded_lg()
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
-        .overflow_hidden()
-        .child(
-            Collapsible::new()
-                .w_full()
-                .motion_id(("card-motion", card_key.as_ptr() as usize))
-                .open(open)
-                .child(header)
-                .content(div().w_full().flex().flex_col().child(body)),
-        )
-}
-
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     snap: &ClientSnapshot,
     view: &TrainerViewState,
     client: &TrainerClient,
+    rune_input: &Entity<InputState>,
     query: &str,
     main_w: f32,
     p: Palette,
@@ -362,67 +120,77 @@ pub fn render(
 ) -> impl IntoElement {
     let t = &snap.telemetry;
     let in_world = snap.connected && t.in_world;
-    let is_on = |id: FeatureId| in_world && t.active_toggles.contains(&id);
+    let is_on = |id: FeatureId| snap.connected && t.active_toggles.contains(&id);
+    let can = |id: FeatureId| in_world && snap.is_feature_available(id);
+    let badge_for = |id: FeatureId| feature_badge(id, in_world, snap);
+
     let q_trim = query.trim().to_lowercase();
-    let pad = if main_w >= 560.0 { 20.0 } else { 12.0 };
+    let pad = if main_w >= 560.0 { 16.0 } else { 12.0 };
     let content_w = (main_w - pad * 2.0).max(260.0);
     let effective_w = content_w.min(1160.0);
-    let two_col_cards = effective_w >= 760.0;
+    let two_col_cards = effective_w >= 680.0;
     let card_w = if two_col_cards {
-        (effective_w - 12.0) * 0.5
+        (effective_w - 10.0) * 0.5
     } else {
         effective_w
     };
-    let two_col_switches = card_w >= 340.0;
+    let two_col_core = card_w >= 320.0;
     let is_open = |key: &str| !view.collapsed.contains(key);
 
-    let show_combat = card_matches_query("combat", query, &view.registry);
+    let show_core = card_matches_query("core", query, &view.registry);
+    let show_adv = card_matches_query("advanced", query, &view.registry);
+    let show_pickup = card_matches_query("pickup", query, &view.registry);
     let show_stats = card_matches_query("stats", query, &view.registry);
+    let show_light = card_matches_query("light", query, &view.registry);
     let show_world = card_matches_query("world", query, &view.registry);
     let show_travel = card_matches_query("travel", query, &view.registry);
-    let show_effects = card_matches_query("effects", query, &view.registry);
 
     let hk = view.hotkey_mode;
-    let combat_items: Vec<(&'static str, FeatureId, &'static str, Option<&'static str>)> = vec![
-        ("sw-god", ids::GOD_MODE, "无敌模式", hk.badge(0)),
-        ("sw-hp", ids::INF_HP, "无限生命", hk.badge(1)),
-        ("sw-fp", ids::INF_FP, "无限专注", hk.badge(2)),
-        ("sw-sp", ids::INF_STAMINA, "无限精力", hk.badge(3)),
-        ("sw-goods", ids::INF_GOODS, "无限消耗品", None),
-        ("sw-arrows", ids::INF_ARROWS, "无限箭矢", None),
-        ("sw-ohk", ids::ONE_HIT_KILL, "一击必杀", hk.badge(4)),
-        ("sw-horse", ids::HORSE_NO_DEAD, "灵马无敌", None),
-        ("sw-immune", ids::IMMUNE_STATUS, "免疫异常状态", hk.badge(5)),
-        ("sw-noai", ids::DISABLE_ENEMY_AI, "禁用敌人 AI", hk.badge(6)),
-        ("sw-norune", ids::NO_RUNE_LOSS, "死亡不掉卢恩", None),
-    ];
 
-    let combat_on_count = combat_items.iter().filter(|it| is_on(it.1)).count()
-        + usize::from(in_world && (t.damage_out_mult - 1.0).abs() >= 0.05)
-        + usize::from(in_world && (t.damage_in_mult - 1.0).abs() >= 0.05);
-    let filtered_combat: Vec<_> = combat_items
-        .into_iter()
-        .filter(|(_, fid, label, _)| {
-            q_trim.is_empty()
-                || label.to_lowercase().contains(&q_trim)
-                || view.registry.get(*fid).is_some_and(|s| {
+    // ── Left 1: 核心战斗 (10 toggles, A1~A0) ────────────────────────────────
+    let core_specs = view.registry.by_category(FeatureCategory::CombatCore);
+    let core_items: Vec<(&'static str, FeatureId, &'static str, Option<&'static str>)> = core_specs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| matches!(s.control, ControlKind::Toggle))
+        .map(|(i, s)| {
+            let sw_id = CORE_SW_IDS.get(i).copied().unwrap_or("sw-core-x");
+            let badge = s.hotkey_slot.and_then(|slot| hk.badge(slot));
+            (sw_id, s.id, s.title, badge)
+        })
+        .collect();
+    let core_on_count = core_items.iter().filter(|it| is_on(it.1)).count();
+    let filtered_core: Vec<_> = if q_trim.is_empty() {
+        core_items
+    } else {
+        let matched: Vec<_> = core_items
+            .iter()
+            .copied()
+            .filter(|it| {
+                view.registry.get(it.1).is_some_and(|s| {
                     s.title.to_lowercase().contains(&q_trim)
                         || s.keywords.to_lowercase().contains(&q_trim)
                 })
-        })
-        .collect();
+            })
+            .collect();
+        if matched.is_empty() {
+            core_items
+        } else {
+            matched
+        }
+    };
 
-    let mut combat_body = div().w_full().flex().flex_col();
-    if two_col_switches {
-        let total_pairs = filtered_combat.len().div_ceil(2);
-        for (row_idx, pair) in filtered_combat.chunks(2).enumerate() {
-            let mut grid_row = div().w_full().flex();
+    let mut core_body = div().w_full().flex().flex_col();
+    if two_col_core {
+        let rows = filtered_core.len().div_ceil(2);
+        for (r_idx, pair) in filtered_core.chunks(2).enumerate() {
+            let bottom = r_idx + 1 < rows;
             let has_second = pair.len() == 2;
-            let bottom = row_idx + 1 < total_pairs || q_trim.is_empty();
-            grid_row = grid_row.child(whole_cell_toggle(
+            let mut row = div().flex().w_full().child(whole_cell_toggle(
                 pair[0],
                 is_on(pair[0].1),
-                in_world,
+                can(pair[0].1),
+                badge_for(pair[0].1),
                 client.clone(),
                 p,
                 CellEdges {
@@ -432,10 +200,11 @@ pub fn render(
                 },
             ));
             if has_second {
-                grid_row = grid_row.child(whole_cell_toggle(
+                row = row.child(whole_cell_toggle(
                     pair[1],
                     is_on(pair[1].1),
-                    in_world,
+                    can(pair[1].1),
+                    badge_for(pair[1].1),
                     client.clone(),
                     p,
                     CellEdges {
@@ -445,7 +214,7 @@ pub fn render(
                     },
                 ));
             } else {
-                grid_row = grid_row.child(
+                row = row.child(
                     div()
                         .w(relative(0.5))
                         .min_w_0()
@@ -453,30 +222,63 @@ pub fn render(
                         .when(bottom, |d| d.border_b_1()),
                 );
             }
-            combat_body = combat_body.child(grid_row);
+            core_body = core_body.child(row);
         }
     } else {
-        let total = filtered_combat.len();
-        for (idx, item) in filtered_combat.into_iter().enumerate() {
-            let bottom = idx + 1 < total || q_trim.is_empty();
-            combat_body = combat_body.child(whole_cell_toggle(
+        let total = filtered_core.len();
+        for (idx, item) in filtered_core.into_iter().enumerate() {
+            core_body = core_body.child(toggle_row(
                 item,
                 is_on(item.1),
-                in_world,
+                can(item.1),
+                badge_for(item.1),
                 client.clone(),
                 p,
-                CellEdges {
-                    half: false,
-                    right: false,
-                    bottom,
-                },
+                idx + 1 < total,
             ));
         }
     }
+    let cb_core = on_action.clone();
+    let core_card = collapsible_card(
+        0,
+        IconName::Shield,
+        "核心战斗",
+        (core_on_count > 0).then(|| format!("{core_on_count} / 10")),
+        is_open("core"),
+        p,
+        core_body,
+        move |cx| cb_core(TrainerAction::ToggleCollapse("core"), cx),
+    );
 
+    // ── Left 2: 战斗进阶 ────────────────────────────────────────────────────
+    let adv_specs: Vec<_> = view
+        .registry
+        .by_category(FeatureCategory::CombatAdvanced)
+        .into_iter()
+        .filter(|s| matches!(s.control, ControlKind::Toggle))
+        .collect();
+    let adv_on_count = adv_specs.iter().filter(|s| is_on(s.id)).count()
+        + usize::from(snap.connected && (t.damage_out_mult - 1.0).abs() >= 0.05)
+        + usize::from(snap.connected && (t.damage_in_mult - 1.0).abs() >= 0.05);
     let show_dmg_out = q_trim.is_empty() || DMG_OUT_KW.contains(&q_trim);
     let show_dmg_in = q_trim.is_empty() || DMG_IN_KW.contains(&q_trim);
+
+    let mut adv_body = div().w_full().flex().flex_col();
+    for (idx, spec) in adv_specs.iter().enumerate() {
+        let sw_id = ADV_SW_IDS.get(idx).copied().unwrap_or("sw-adv-x");
+        let bottom = idx + 1 < adv_specs.len() || show_dmg_out || show_dmg_in;
+        adv_body = adv_body.child(toggle_row(
+            (sw_id, spec.id, spec.title, None),
+            is_on(spec.id),
+            can(spec.id),
+            badge_for(spec.id),
+            client.clone(),
+            p,
+            bottom,
+        ));
+    }
     if show_dmg_out {
+        let en = can(ids::OUTGOING_DAMAGE_MULT);
         let mut seg = segmented_shell(p);
         for (bid, mult, lbl) in [
             ("dmg-out-1", 1.0f32, "1x"),
@@ -486,17 +288,18 @@ pub fn render(
         ] {
             let c = client.clone();
             let selected = (t.damage_out_mult - mult).abs() < 0.05;
-            seg = seg.child(seg_item(bid, lbl, selected, in_world, p, move |_| {
+            seg = seg.child(seg_item(bid, lbl, selected, en, p, move |_| {
                 c.set_float(ids::OUTGOING_DAMAGE_MULT, mult);
             }));
         }
-        combat_body = combat_body.child(
+        adv_body = adv_body.child(
             list_row_bordered("row-dmg-out", p, show_dmg_in)
                 .child(div().text_xs().text_color(p.text).child("伤害倍率"))
                 .child(seg),
         );
     }
     if show_dmg_in {
+        let en = can(ids::INCOMING_DAMAGE_MULT);
         let mut seg = segmented_shell(p);
         for (bid, mult, lbl) in [
             ("dmg-in-1", 1.0f32, "1x"),
@@ -506,29 +309,308 @@ pub fn render(
         ] {
             let c = client.clone();
             let selected = (t.damage_in_mult - mult).abs() < 0.05;
-            seg = seg.child(seg_item(bid, lbl, selected, in_world, p, move |_| {
+            seg = seg.child(seg_item(bid, lbl, selected, en, p, move |_| {
                 c.set_float(ids::INCOMING_DAMAGE_MULT, mult);
             }));
         }
-        combat_body = combat_body.child(
+        adv_body = adv_body.child(
             list_row_bordered("row-dmg-in", p, false)
                 .child(div().text_xs().text_color(p.text).child("受伤倍率"))
                 .child(seg),
         );
     }
-
-    let combat_badge = (combat_on_count > 0).then(|| format!("已开 {combat_on_count}"));
-    let cb_c = on_action.clone();
-    let combat_card = collapsible_card(
-        ("combat", IconName::Shield, "战斗与生存"),
-        combat_badge,
-        is_open("combat"),
+    let cb_adv = on_action.clone();
+    let adv_card = collapsible_card(
+        1,
+        IconName::Swords,
+        "战斗进阶",
+        (adv_on_count > 0).then(|| format!("已调 {adv_on_count}")),
+        is_open("advanced"),
         p,
-        combat_body,
-        move |cx| cb_c(TrainerAction::ToggleCollapse("combat"), cx),
+        adv_body,
+        move |cx| cb_adv(TrainerAction::ToggleCollapse("advanced"), cx),
     );
 
-    // Effects card (official `照明石`)
+    // ── Left 3: 自动拾取 (standalone card with master switch in header) ────
+    let pickup_on = is_on(ids::AUTO_PICKUP);
+    let can_pickup = can(ids::AUTO_PICKUP);
+    let can_pk_range = can(ids::AUTO_PICKUP_RANGE);
+    let mut pickup_range_seg = segmented_shell(p);
+    for (bid, rng, lbl) in [
+        ("pk-rng-1", 1.0f32, "1x"),
+        ("pk-rng-2", 2.0, "2x"),
+        ("pk-rng-3", 3.0, "3x"),
+        ("pk-rng-5", 5.0, "5x"),
+        ("pk-rng-8", 8.0, "8x"),
+    ] {
+        let c = client.clone();
+        let selected = (t.auto_pickup_range - rng).abs() < 0.05;
+        pickup_range_seg =
+            pickup_range_seg.child(seg_item(bid, lbl, selected, can_pk_range, p, move |_| {
+                c.set_float(ids::AUTO_PICKUP_RANGE, rng);
+            }));
+    }
+
+    let can_pk_mask = can(ids::AUTO_PICKUP_MASK);
+    let mut pickup_cat_row = div().flex().flex_wrap().gap(px(4.0));
+    let cur_mask = t.auto_pickup_mask;
+    for (cid, bit, lbl) in [
+        ("pk-cat-mat", pickup_mask::MATERIALS, "素材"),
+        ("pk-cat-drop", pickup_mask::ENEMY_DROPS, "敌人掉落"),
+        ("pk-cat-item", pickup_mask::WORLD_ITEMS, "场景光点"),
+        ("pk-cat-rune", pickup_mask::LOST_RUNES, "掉落卢恩"),
+    ] {
+        let c = client.clone();
+        let selected = (cur_mask & bit) != 0;
+        pickup_cat_row = pickup_cat_row.child(toggle_chip(
+            cid,
+            lbl,
+            selected,
+            can_pk_mask,
+            p,
+            move |_| {
+                c.toggle_pickup_mask_bit(bit);
+            },
+        ));
+    }
+
+    let c_pk_master = client.clone();
+    let pickup_master_slot = div()
+        .id("pickup-master-slot")
+        .flex()
+        .items_center()
+        .p(px(2.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            if can_pickup {
+                c_pk_master.toggle_bool(ids::AUTO_PICKUP, None);
+                cx.refresh_windows();
+            }
+        })
+        .child(
+            Switch::new("sw-autopickup-hdr")
+                .with_size(Size::Small)
+                .tab_stop(false)
+                .checked(pickup_on)
+                .disabled(!can_pickup)
+                .color(p.green),
+        )
+        .into_any_element();
+
+    let pickup_body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .opacity(if pickup_on { 1.0 } else { 0.56 })
+        .child(
+            list_row("row-pickup-types", p)
+                .child(div().text_xs().text_color(p.text_secondary).child("拾取类型"))
+                .child(pickup_cat_row),
+        )
+        .child(
+            list_row("row-pickup-range", p)
+                .child(div().text_xs().text_color(p.text_secondary).child("拾取范围"))
+                .child(pickup_range_seg),
+        )
+        .child(toggle_row(
+            (
+                "sw-skip-mine",
+                ids::AUTO_PICKUP_SKIP_MINE_STONES,
+                "跳过矿洞锻造石",
+                None,
+            ),
+            is_on(ids::AUTO_PICKUP_SKIP_MINE_STONES),
+            can(ids::AUTO_PICKUP_SKIP_MINE_STONES),
+            badge_for(ids::AUTO_PICKUP_SKIP_MINE_STONES),
+            client.clone(),
+            p,
+            false,
+        ));
+    let pickup_mods = count_pickup_mods(snap);
+    let cb_pk = on_action.clone();
+    let pickup_card = collapsible_card_with_right(
+        2,
+        IconName::Download,
+        "自动拾取",
+        (!is_open("pickup") && pickup_mods > 0).then(|| format!("已开 {pickup_mods}")),
+        pickup_on && can_pickup,
+        Some(pickup_master_slot),
+        is_open("pickup"),
+        p,
+        pickup_body,
+        move |cx| cb_pk(TrainerAction::ToggleCollapse("pickup"), cx),
+    );
+
+    // ── Right 1: 角色与庇佑 (Rune input slot + No Rune Loss + Great Rune + DLC Blessings) ──
+    let c_r10 = client.clone();
+    let c_r100 = client.clone();
+    let c_rune_toast = client.clone();
+    let c_s_dn = client.clone();
+    let c_s_up = client.clone();
+    let c_a_dn = client.clone();
+    let c_a_up = client.clone();
+    let can_runes = can(ids::RUNES);
+    let can_scadu = can(ids::SCADUTREE_BLESSING);
+    let can_ash = can(ids::SPIRIT_ASH_BLESSING);
+    let scadu_lvl = t.scadutree_blessing;
+    let ash_lvl = t.spirit_ash_blessing;
+    let (scadu_l1, scadu_l2) = scadutree_tooltip(scadu_lvl);
+    let (ash_l1, ash_l2) = spirit_ash_tooltip(ash_lvl);
+
+    let stats_toggles = div()
+        .flex()
+        .w_full()
+        .child(whole_cell_toggle(
+            ("sw-no-rune-loss", ids::NO_RUNE_LOSS, "死亡不掉卢恩", None),
+            is_on(ids::NO_RUNE_LOSS),
+            can(ids::NO_RUNE_LOSS),
+            badge_for(ids::NO_RUNE_LOSS),
+            client.clone(),
+            p,
+            CellEdges {
+                half: true,
+                right: true,
+                bottom: true,
+            },
+        ))
+        .child(whole_cell_toggle(
+            (
+                "sw-great-rune",
+                ids::INFINITE_GREAT_RUNE,
+                "大卢恩常驻",
+                None,
+            ),
+            is_on(ids::INFINITE_GREAT_RUNE),
+            can(ids::INFINITE_GREAT_RUNE),
+            badge_for(ids::INFINITE_GREAT_RUNE),
+            client.clone(),
+            p,
+            CellEdges {
+                half: true,
+                right: false,
+                bottom: true,
+            },
+        ));
+
+    let stats_body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            list_row("row-runes", p)
+                .child(div().text_xs().text_color(p.text).child("卢恩"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div().w(px(86.0)).child(
+                                Input::new(rune_input)
+                                    .with_size(Size::Small)
+                                    .disabled(!can_runes),
+                            ),
+                        )
+                        .child(action_btn("rune-set", None, "设置", can_runes, p, move |_| {
+                            c_rune_toast.show_toast("手动输入卢恩即将支持");
+                        }))
+                        .child(action_btn("rune-100k", None, "+10万", can_runes, p, move |_| {
+                            c_r10.run_action_with_toast(
+                                ActionCommand::AddRunes(100_000),
+                                "已增加 10 万卢恩",
+                            );
+                        }))
+                        .child(action_btn("rune-1m", None, "+100万", can_runes, p, move |_| {
+                            c_r100.run_action_with_toast(
+                                ActionCommand::AddRunes(1_000_000),
+                                "已增加 100 万卢恩",
+                            );
+                        })),
+                ),
+        )
+        .child(stats_toggles)
+        .child(
+            list_row("row-scadu", p)
+                .child(
+                    div()
+                        .id("scadu-tip-anchor")
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .tooltip(move |w, cx| {
+                            two_line_tooltip(scadu_l1.clone(), scadu_l2.clone(), w, cx)
+                        })
+                        .child(div().text_xs().text_color(p.text).child("幽影树庇佑"))
+                        .child(icon(IconName::Info, 12.0, p.muted))
+                        .child(div().text_xs().text_color(p.text_secondary).child(
+                            if in_world {
+                                format!("{scadu_lvl} / 20")
+                            } else {
+                                "—".into()
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(action_btn("scadu-dn", None, "-", can_scadu, p, move |_| {
+                            c_s_dn.adjust_int(ids::SCADUTREE_BLESSING, -1, 0, 20);
+                        }))
+                        .child(action_btn("scadu-up", None, "+", can_scadu, p, move |_| {
+                            c_s_up.adjust_int(ids::SCADUTREE_BLESSING, 1, 0, 20);
+                        })),
+                ),
+        )
+        .child(
+            list_row_bordered("row-ash", p, false)
+                .child(
+                    div()
+                        .id("ash-tip-anchor")
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .tooltip(move |w, cx| {
+                            two_line_tooltip(ash_l1.clone(), ash_l2.clone(), w, cx)
+                        })
+                        .child(div().text_xs().text_color(p.text).child("灵灰庇佑"))
+                        .child(icon(IconName::Info, 12.0, p.muted))
+                        .child(div().text_xs().text_color(p.text_secondary).child(
+                            if in_world {
+                                format!("{ash_lvl} / 10")
+                            } else {
+                                "—".into()
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(action_btn("ash-dn", None, "-", can_ash, p, move |_| {
+                            c_a_dn.adjust_int(ids::SPIRIT_ASH_BLESSING, -1, 0, 10);
+                        }))
+                        .child(action_btn("ash-up", None, "+", can_ash, p, move |_| {
+                            c_a_up.adjust_int(ids::SPIRIT_ASH_BLESSING, 1, 0, 10);
+                        })),
+                ),
+        );
+    let cb_s = on_action.clone();
+    let stats_card = collapsible_card(
+        3,
+        IconName::Crown,
+        "角色与庇佑",
+        in_world.then(|| format!("庇佑 {scadu_lvl}")),
+        is_open("stats"),
+        p,
+        stats_body,
+        move |cx| cb_s(TrainerAction::ToggleCollapse("stats"), cx),
+    );
+
+    // ── Right 2: 照明与附魔 ─────────────────────────────────────────────────
+    let can_light = can(ids::LIGHT_MODE);
     let mut light_seg = segmented_shell(p);
     for (bid, mode, lbl) in [
         ("lt-off", 0i64, "关闭"),
@@ -538,11 +620,12 @@ pub fn render(
     ] {
         let c = client.clone();
         let selected = t.light_mode as i64 == mode;
-        light_seg = light_seg.child(seg_item(bid, lbl, selected, in_world, p, move |_| {
+        light_seg = light_seg.child(seg_item(bid, lbl, selected, can_light, p, move |_| {
             c.set_int(ids::LIGHT_MODE, mode);
         }));
     }
 
+    let can_buff = can(ids::BUFF_DURATION_MULT);
     let mut buff_seg = segmented_shell(p);
     for (bid, val, lbl) in [
         ("buff-1x", 1.0f32, "1x"),
@@ -552,15 +635,13 @@ pub fn render(
     ] {
         let c = client.clone();
         let selected = (t.buff_duration_mult - val).abs() < 0.05;
-        buff_seg = buff_seg.child(seg_item(bid, lbl, selected, in_world, p, move |_| {
+        buff_seg = buff_seg.child(seg_item(bid, lbl, selected, can_buff, p, move |_| {
             c.set_float(ids::BUFF_DURATION_MULT, val);
         }));
     }
 
-    let effects_changed = (t.light_mode != 0) as usize
-        + is_on(ids::SENTRY_TORCH_REVEAL) as usize
-        + ((t.buff_duration_mult - 1.0).abs() >= 0.05) as usize;
-    let effects_body = div()
+    let light_mods = count_light_mods(snap);
+    let light_body = div()
         .w_full()
         .flex()
         .flex_col()
@@ -572,136 +653,32 @@ pub fn render(
         .child(toggle_row(
             ("sw-sentry", ids::SENTRY_TORCH_REVEAL, "哨兵火把显隐", None),
             is_on(ids::SENTRY_TORCH_REVEAL),
-            in_world,
+            can(ids::SENTRY_TORCH_REVEAL),
+            badge_for(ids::SENTRY_TORCH_REVEAL),
             client.clone(),
             p,
+            true,
         ))
         .child(
             list_row_bordered("row-buff", p, false)
                 .child(div().text_xs().text_color(p.text).child("附魔时长"))
                 .child(buff_seg),
         );
-    let cb_e = on_action.clone();
-    let effects_card = collapsible_card(
-        ("effects", IconName::Sparkles, "特效与附魔"),
-        (effects_changed > 0 && in_world).then(|| format!("已调 {effects_changed}")),
-        is_open("effects"),
+    let cb_l = on_action.clone();
+    let light_card = collapsible_card(
+        4,
+        IconName::Sparkles,
+        "照明与附魔",
+        (light_mods > 0).then(|| format!("已调 {light_mods}")),
+        is_open("light"),
         p,
-        effects_body,
-        move |cx| cb_e(TrainerAction::ToggleCollapse("effects"), cx),
+        light_body,
+        move |cx| cb_l(TrainerAction::ToggleCollapse("light"), cx),
     );
 
-    // Stats card (numeric steppers: 0/4 icons for strict All-or-None parity)
-    let c_r10 = client.clone();
-    let c_r100 = client.clone();
-    let c_s_dn = client.clone();
-    let c_s_up = client.clone();
-    let c_a_dn = client.clone();
-    let c_a_up = client.clone();
-    let runes_cur = t.runes as i64;
-    let scadu_cur = t.scadutree_blessing as i64;
-    let ash_cur = t.spirit_ash_blessing as i64;
-
-    let stats_body = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .child(
-            list_row("row-runes", p)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_xs().text_color(p.text).child("卢恩"))
-                        .child(div().text_xs().text_color(p.text_secondary).child(
-                            if in_world {
-                                format!("{}", t.runes)
-                            } else {
-                                "—".into()
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(action_btn("rune-100k", None, "+10万", in_world, p, move |_| {
-                            c_r10.set_int(ids::RUNES, (runes_cur + 100_000).min(999_999_999));
-                        }))
-                        .child(action_btn("rune-1m", None, "+100万", in_world, p, move |_| {
-                            c_r100.set_int(ids::RUNES, (runes_cur + 1_000_000).min(999_999_999));
-                        })),
-                ),
-        )
-        .child(
-            list_row("row-scadu", p)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_xs().text_color(p.text).child("幽影树庇佑"))
-                        .child(div().text_xs().text_color(p.text_secondary).child(
-                            if in_world {
-                                format!("{} / 20", t.scadutree_blessing)
-                            } else {
-                                "—".into()
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(action_btn("scadu-dn", None, "-", in_world, p, move |_| {
-                            c_s_dn.set_int(ids::SCADUTREE_BLESSING, (scadu_cur - 1).max(0));
-                        }))
-                        .child(action_btn("scadu-up", None, "+", in_world, p, move |_| {
-                            c_s_up.set_int(ids::SCADUTREE_BLESSING, (scadu_cur + 1).min(20));
-                        })),
-                ),
-        )
-        .child(
-            list_row_bordered("row-ash", p, false)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_xs().text_color(p.text).child("灵灰庇佑"))
-                        .child(div().text_xs().text_color(p.text_secondary).child(
-                            if in_world {
-                                format!("{} / 10", t.spirit_ash_blessing)
-                            } else {
-                                "—".into()
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(action_btn("ash-dn", None, "-", in_world, p, move |_| {
-                            c_a_dn.set_int(ids::SPIRIT_ASH_BLESSING, (ash_cur - 1).max(0));
-                        }))
-                        .child(action_btn("ash-up", None, "+", in_world, p, move |_| {
-                            c_a_up.set_int(ids::SPIRIT_ASH_BLESSING, (ash_cur + 1).min(10));
-                        })),
-                ),
-        );
-    let cb_s = on_action.clone();
-    let stats_card = collapsible_card(
-        ("stats", IconName::Crown, "角色与庇佑"),
-        in_world.then(|| format!("庇佑 {}", t.scadutree_blessing)),
-        is_open("stats"),
-        p,
-        stats_body,
-        move |cx| cb_s(TrainerAction::ToggleCollapse("stats"), cx),
-    );
-
-    // World card (all 4 time jumps have Sunrise/Sun/Sunset/Moon icons)
+    // ── Right 3: 时间与移速 ─────────────────────────────────────────────────
     let cur_speed = t.player_speed;
+    let can_speed = can(ids::PLAYER_SPEED);
     let mut speed_seg = segmented_shell(p);
     for (bid, spd, lbl) in [
         ("spd-05", 0.5f32, "0.5x"),
@@ -712,7 +689,7 @@ pub fn render(
     ] {
         let c = client.clone();
         let selected = (cur_speed - spd).abs() < 0.05;
-        speed_seg = speed_seg.child(seg_item(bid, lbl, selected, in_world, p, move |_| {
+        speed_seg = speed_seg.child(seg_item(bid, lbl, selected, can_speed, p, move |_| {
             c.set_float(ids::PLAYER_SPEED, spd);
         }));
     }
@@ -735,9 +712,11 @@ pub fn render(
         .child(toggle_row(
             ("sw-time-lock", ids::FREEZE_TIME, "锁定时间", None),
             is_on(ids::FREEZE_TIME),
-            in_world,
+            can(ids::FREEZE_TIME),
+            badge_for(ids::FREEZE_TIME),
             client.clone(),
             p,
+            true,
         ))
         .child(
             list_row("row-time", p)
@@ -811,7 +790,9 @@ pub fn render(
         );
     let cb_w = on_action.clone();
     let world_card = collapsible_card(
-        ("world", IconName::Clock, "时间与移速"),
+        5,
+        IconName::Clock,
+        "时间与移速",
         in_world.then(|| format!("{cur_speed:.1}x · {:02}:{:02}", t.time_hour, t.time_minute)),
         is_open("world"),
         p,
@@ -819,7 +800,7 @@ pub fn render(
         move |cx| cb_w(TrainerAction::ToggleCollapse("world"), cx),
     );
 
-    // Travel card: frictionless 3-slot 1-click bookmarks + 2-step permanent unlock confirm
+    // ── Right 4: 地图与传送 (3 slots + temporary toggles + 2-step permanent unlock) ──
     let cur_pos = t.pos;
     let cur_block = t.block_id;
     let mut travel_body = div().w_full().flex().flex_col().child(
@@ -849,6 +830,10 @@ pub fn render(
                     in_world,
                     p,
                     move |cx| {
+                        if !is_valid_pos(cur_pos) {
+                            c_save_toast.show_toast("当前坐标尚未就绪");
+                            return;
+                        }
                         cb_save(TrainerAction::SaveSlot(idx, cur_pos, cur_block), cx);
                         c_save_toast.show_toast(format!("已覆盖坐标槽 {}", idx + 1));
                     },
@@ -860,7 +845,7 @@ pub fn render(
                     in_world,
                     p,
                     move |_| {
-                        warp_to_saved_slot(&c_warp, (sp, saved_block), cur_block, idx);
+                        warp_to_saved_slot(&c_warp, (sp, saved_block), idx);
                     },
                 ))
                 .into_any_element()
@@ -872,6 +857,10 @@ pub fn render(
                 in_world,
                 p,
                 move |cx| {
+                    if !is_valid_pos(cur_pos) {
+                        c_save_toast.show_toast("当前坐标尚未就绪");
+                        return;
+                    }
                     cb_save(TrainerAction::SaveSlot(idx, cur_pos, cur_block), cx);
                     c_save_toast.show_toast(format!("已保存到槽 {}", idx + 1));
                 },
@@ -930,8 +919,10 @@ pub fn render(
             p,
             move |cx| {
                 cb_m(TrainerAction::ClearConfirm, cx);
-                c_maps.run_action(ActionCommand::UnlockMap { region_id: 0 });
-                c_maps.show_toast("已永久解锁全地图");
+                c_maps.run_action_with_toast(
+                    ActionCommand::UnlockMap { region_id: 0 },
+                    "已永久解锁全地图",
+                );
             },
         )
         .into_any_element()
@@ -955,11 +946,13 @@ pub fn render(
             p,
             move |cx| {
                 cb_g(TrainerAction::ClearConfirm, cx);
-                c_graces.run_action(ActionCommand::UnlockGrace {
-                    grace_id: 0,
-                    permanent: true,
-                });
-                c_graces.show_toast("已永久解锁全赐福");
+                c_graces.run_action_with_toast(
+                    ActionCommand::UnlockGrace {
+                        grace_id: 0,
+                        permanent: true,
+                    },
+                    "已永久解锁全赐福",
+                );
             },
         )
         .into_any_element()
@@ -975,72 +968,38 @@ pub fn render(
         .into_any_element()
     };
 
-    if two_col_switches {
-        travel_body = travel_body.child(
-            div()
-                .flex()
-                .w_full()
-                .child(whole_cell_toggle(
-                    ("sw-fasttravel", ids::FORCE_FAST_TRAVEL, "随时传送", None),
-                    is_on(ids::FORCE_FAST_TRAVEL),
-                    in_world,
-                    client.clone(),
-                    p,
-                    CellEdges {
-                        half: true,
-                        right: true,
-                        bottom: true,
-                    },
-                ))
-                .child(whole_cell_toggle(
-                    ("sw-show-maps", ids::SHOW_ALL_MAPS, "临时全地图", None),
-                    is_on(ids::SHOW_ALL_MAPS),
-                    in_world,
-                    client.clone(),
-                    p,
-                    CellEdges {
-                        half: true,
-                        right: false,
-                        bottom: true,
-                    },
-                )),
-        );
-    } else {
-        travel_body = travel_body
-            .child(toggle_row(
-                ("sw-fasttravel", ids::FORCE_FAST_TRAVEL, "随时传送", None),
-                is_on(ids::FORCE_FAST_TRAVEL),
-                in_world,
-                client.clone(),
-                p,
-            ))
-            .child(toggle_row(
-                ("sw-show-maps", ids::SHOW_ALL_MAPS, "临时全地图", None),
-                is_on(ids::SHOW_ALL_MAPS),
-                in_world,
-                client.clone(),
-                p,
-            ));
-    }
     travel_body = travel_body
+        .child(toggle_row(
+            ("sw-fasttravel", ids::FORCE_FAST_TRAVEL, "随时快速传送", None),
+            is_on(ids::FORCE_FAST_TRAVEL),
+            can(ids::FORCE_FAST_TRAVEL),
+            badge_for(ids::FORCE_FAST_TRAVEL),
+            client.clone(),
+            p,
+            true,
+        ))
+        .child(toggle_row(
+            ("sw-show-maps", ids::SHOW_ALL_MAPS, "临时解锁全地图", None),
+            is_on(ids::SHOW_ALL_MAPS),
+            can(ids::SHOW_ALL_MAPS),
+            badge_for(ids::SHOW_ALL_MAPS),
+            client.clone(),
+            p,
+            true,
+        ))
         .child(toggle_row(
             ("sw-show-graces", ids::SHOW_ALL_GRACES, "临时解锁全赐福", None),
             is_on(ids::SHOW_ALL_GRACES),
-            in_world,
+            can(ids::SHOW_ALL_GRACES),
+            badge_for(ids::SHOW_ALL_GRACES),
             client.clone(),
             p,
+            true,
         ))
         .child(
             list_row_bordered("row-perm-unlock", p, false)
                 .child(div().text_xs().text_color(p.muted).child("永久解锁"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(maps_btn)
-                        .child(graces_btn),
-                ),
+                .child(div().flex().flex_wrap().gap_1().child(maps_btn).child(graces_btn)),
         );
 
     let travel_on = is_on(ids::FORCE_FAST_TRAVEL) as usize
@@ -1048,7 +1007,9 @@ pub fn render(
         + is_on(ids::SHOW_ALL_GRACES) as usize;
     let cb_t = on_action;
     let travel_card = collapsible_card(
-        ("travel", IconName::Compass, "地图与传送"),
+        6,
+        IconName::Compass,
+        "地图与传送",
         (travel_on > 0).then(|| format!("已开 {travel_on}")),
         is_open("travel"),
         p,
@@ -1056,97 +1017,34 @@ pub fn render(
         move |cx| cb_t(TrainerAction::ToggleCollapse("travel"), cx),
     );
 
-    // Slim single-row vitals strip (auto-collapses to waiting bar when not in world)
-    let vitals_inner = if in_world {
+    // ── Independent Full-Page 2-Column Layout (no cross-column stretching) ──
+    let has_left = show_core || show_adv || show_pickup;
+    let has_right = show_stats || show_light || show_world || show_travel;
+    let content_row: AnyElement = if !has_left && !has_right {
         div()
             .w_full()
-            .max_w(px(1160.0))
-            .mx_auto()
-            .px_3()
-            .min_h(px(38.0))
-            .py(px(7.0))
-            .rounded_lg()
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
+            .py_12()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(16.0))
-            .gap_y(px(6.0))
-            .child(mini_vital("生命", t.hp, t.max_hp, p.hp, p))
-            .child(mini_vital("专注", t.fp, t.max_fp, p.fp, p))
-            .child(mini_vital("精力", t.stamina, t.max_stamina, p.sp, p))
-            .when(content_w >= 680.0, |d| {
-                d.child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
-            })
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_xs()
-                    .text_color(p.text_secondary)
-                    .child(format!(
-                        "Lv {} · 庇佑 {} · 卢恩 {}",
-                        t.level, t.scadutree_blessing, t.runes
-                    )),
-            )
-    } else {
-        div()
-            .w_full()
-            .max_w(px(1160.0))
-            .mx_auto()
-            .px_3()
-            .min_h(px(30.0))
-            .py(px(5.0))
-            .rounded_lg()
-            .bg(p.sidebar)
-            .border_1()
-            .border_color(p.border)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().size(px(6.0)).rounded_full().bg(p.amber))
-                    .child(
-                        div()
-                            .whitespace_nowrap()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .child("等待进入游戏 · 进入世界后自动展开状态条"),
-                    ),
-            )
-            .when(content_w >= 480.0, |d| {
-                d.child(
-                    div()
-                        .whitespace_nowrap()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child("离线保护就绪"),
-                )
-            })
-    };
-    let vitals_strip = div().w_full().px(px(pad)).pt_3().child(vitals_inner);
-
-    let has_left = show_combat || show_effects;
-    let has_right = show_stats || show_world || show_travel;
-    let content_row: AnyElement = if two_col_cards && has_left && has_right {
+            .justify_center()
+            .text_xs()
+            .text_color(p.muted)
+            .child("没有匹配的功能")
+            .into_any_element()
+    } else if two_col_cards && has_left && has_right {
         let mut left_col = div()
             .w(relative(0.5))
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(10.0));
-        if show_combat {
-            left_col = left_col.child(combat_card);
+        if show_core {
+            left_col = left_col.child(core_card);
         }
-        if show_effects {
-            left_col = left_col.child(effects_card);
+        if show_adv {
+            left_col = left_col.child(adv_card);
+        }
+        if show_pickup {
+            left_col = left_col.child(pickup_card);
         }
 
         let mut right_col = div()
@@ -1158,6 +1056,9 @@ pub fn render(
         if show_stats {
             right_col = right_col.child(stats_card);
         }
+        if show_light {
+            right_col = right_col.child(light_card);
+        }
         if show_world {
             right_col = right_col.child(world_card);
         }
@@ -1168,18 +1069,27 @@ pub fn render(
         div()
             .w_full()
             .flex()
-            .gap_3()
+            .gap(px(10.0))
             .items_start()
             .child(left_col)
             .child(right_col)
             .into_any_element()
     } else {
         let mut stack = div().w_full().flex().flex_col().gap(px(10.0));
-        if show_combat {
-            stack = stack.child(combat_card);
+        if show_core {
+            stack = stack.child(core_card);
         }
         if show_stats {
             stack = stack.child(stats_card);
+        }
+        if show_adv {
+            stack = stack.child(adv_card);
+        }
+        if show_pickup {
+            stack = stack.child(pickup_card);
+        }
+        if show_light {
+            stack = stack.child(light_card);
         }
         if show_world {
             stack = stack.child(world_card);
@@ -1187,44 +1097,39 @@ pub fn render(
         if show_travel {
             stack = stack.child(travel_card);
         }
-        if show_effects {
-            stack = stack.child(effects_card);
-        }
         stack.into_any_element()
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .overflow_hidden()
-        .child(vitals_strip)
-        .child(
-            div().flex_1().overflow_y_scrollbar().child(
-                div().w_full().px(px(pad)).py_3().child(
-                    div()
-                        .w_full()
-                        .max_w(px(1160.0))
-                        .mx_auto()
-                        .child(content_row),
-                ),
-            ),
-        )
+    div().flex().flex_col().flex_1().overflow_hidden().child(
+        div().flex_1().overflow_y_scrollbar().child(
+            div()
+                .w_full()
+                .px(px(pad))
+                .py_3()
+                .child(div().w_full().max_w(px(1160.0)).mx_auto().child(content_row)),
+        ),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FeatureRegistry, card_matches_query};
+    use super::{CARD_KEYS, FeatureRegistry, card_matches_query};
 
     #[test]
-    fn combat_search_matches_registry_and_avoids_empty_card() {
+    fn seven_card_search_matches_registry_and_avoids_empty_card() {
         let reg = FeatureRegistry::new();
-        assert!(card_matches_query("combat", "god", &reg));
-        assert!(card_matches_query("combat", "秒杀", &reg));
-        assert!(card_matches_query("combat", "damage", &reg));
-        assert!(card_matches_query("combat", "圣杯瓶", &reg));
-        // Unmatched broad labels must not expand an empty combat card.
-        assert!(!card_matches_query("combat", "战斗", &reg));
-        assert!(!card_matches_query("combat", "nonexistent_xyz", &reg));
+        assert_eq!(CARD_KEYS.len(), 7);
+        assert!(card_matches_query("core", "god", &reg));
+        assert!(card_matches_query("core", "潜行", &reg));
+        assert!(card_matches_query("advanced", "弹反", &reg));
+        assert!(card_matches_query("pickup", "shiqu", &reg));
+        assert!(card_matches_query("pickup", "矿洞锻造石", &reg));
+        assert!(card_matches_query("stats", "大卢恩", &reg));
+        assert!(card_matches_query("stats", "scadu", &reg));
+        assert!(card_matches_query("light", "light", &reg));
+        assert!(card_matches_query("light", "油脂", &reg));
+        assert!(card_matches_query("world", "time", &reg));
+        assert!(card_matches_query("travel", "战斗中", &reg));
+        assert!(!card_matches_query("core", "nonexistent_xyz", &reg));
     }
 }
