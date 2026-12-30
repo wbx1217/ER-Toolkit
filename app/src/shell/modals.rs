@@ -1,8 +1,11 @@
 use std::time::Duration;
 
 use er_protocol::ActionCommand;
+use er_trainer_core::FeatureRegistry;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -11,10 +14,109 @@ use crate::hotkeys::HotkeyMode;
 use crate::launcher::{self, LaunchMode};
 use crate::win32;
 
+use super::mini::mini_window_size;
 use super::ui::{Palette, action_btn, icon, seg_item, segmented_shell};
 use super::{AppShell, ModuleId};
 
 impl AppShell {
+    #[allow(clippy::too_many_arguments)]
+    fn modal_backdrop(
+        &self,
+        id_prefix: &'static str,
+        width: f32,
+        header_icon: IconName,
+        icon_color: Hsla,
+        title: &'static str,
+        body: impl IntoElement,
+        p: Palette,
+        on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let on_close_x = std::rc::Rc::new(on_close);
+        let on_close_bg = std::rc::Rc::clone(&on_close_x);
+        let card = div()
+            .id((id_prefix, 1usize))
+            .w(px(width))
+            .max_w(relative(0.92))
+            .rounded(px(8.0))
+            .bg(p.popover)
+            .border_1()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .rounded_tl(px(7.0))
+                    .rounded_tr(px(7.0))
+                    .px_4()
+                    .py(px(10.0))
+                    .bg(p.sidebar)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(header_icon, 14.0, icon_color))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(title),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id((id_prefix, 2usize))
+                            .p_1()
+                            .rounded_sm()
+                            .hover(|s| s.bg(p.surface_active))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                on_close_x(this, cx);
+                                cx.notify();
+                            }))
+                            .child(icon(IconName::X, 13.0, p.muted)),
+                    ),
+            )
+            .child(body);
+
+        let card_el: AnyElement = if win32::animations_enabled() {
+            let seq = self.modal_seq;
+            card.with_animation(
+                (id_prefix, seq),
+                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                |el, delta| el.opacity(0.6 + 0.4 * delta),
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        };
+
+        div()
+            .id((id_prefix, 0usize))
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(p.backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    on_close_bg(this, cx);
+                    cx.notify();
+                }),
+            )
+            .child(card_el)
+    }
+
     pub(super) fn launch_modal(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = div().flex().flex_col();
         let last_mode_idx = LaunchMode::ALL.len() - 1;
@@ -40,6 +142,9 @@ impl AppShell {
                         ent_pick.update(cx, |this, cx| this.pick_custom_launcher(cx));
                     },
                 ));
+                if selected {
+                    right = right.child(icon(IconName::Check, 14.0, p.accent));
+                }
             } else if selected {
                 right = right.child(icon(IconName::Check, 14.0, p.accent));
             }
@@ -55,13 +160,12 @@ impl AppShell {
                     .py(px(10.0))
                     .border_color(p.border_subtle)
                     .when(!is_last, |d| d.border_b_1())
-                    .when(is_last, |d| d.rounded_bl(px(9.0)).rounded_br(px(9.0)))
+                    .when(is_last, |d| d.rounded_bl(px(7.0)).rounded_br(px(7.0)))
                     .bg(if selected {
                         p.surface_hover
                     } else {
-                        p.surface
+                        p.popover
                     })
-                    .cursor_pointer()
                     .hover(|s| s.bg(p.surface_hover))
                     .on_click(move |_, _, cx| {
                         ent_select.update(cx, |this, cx| {
@@ -113,88 +217,17 @@ impl AppShell {
             );
         }
 
-        let card = div()
-            .id("launch-modal-card")
-            .w(px(440.0))
-            .max_w(relative(0.92))
-            .rounded(px(10.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .rounded_tl(px(9.0))
-                    .rounded_tr(px(9.0))
-                    .px_4()
-                    .py(px(10.0))
-                    .bg(p.bg)
-                    .border_b_1()
-                    .border_color(p.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(icon(IconName::Gamepad2, 14.0, p.text_secondary))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("启动与切换游戏"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("launch-modal-x")
-                            .p_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_active))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_launch_modal = false;
-                                cx.notify();
-                            }))
-                            .child(icon(IconName::X, 13.0, p.muted)),
-                    ),
-            )
-            .child(rows);
-
-        let card_el: AnyElement = if win32::animations_enabled() {
-            let seq = self.modal_seq;
-            card.with_animation(
-                ("launch-modal-in", seq),
-                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(0.6 + 0.4 * delta),
-            )
-            .into_any_element()
-        } else {
-            card.into_any_element()
-        };
-
-        div()
-            .id("launch-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x1f1e1c48))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.show_launch_modal = false;
-                    cx.notify();
-                }),
-            )
-            .child(card_el)
+        self.modal_backdrop(
+            "launch-modal",
+            440.0,
+            IconName::Gamepad2,
+            p.text_secondary,
+            "启动与切换游戏",
+            rows,
+            p,
+            |this, _| this.show_launch_modal = false,
+            cx,
+        )
     }
 
     pub(super) fn settings_modal(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -207,20 +240,24 @@ impl AppShell {
                     .justify_between()
                     .items_center()
                     .px_4()
-                    .py(px(8.0))
+                    .py(px(7.5))
                     .border_b_1()
                     .border_color(p.border_subtle)
-                    .cursor_pointer()
                     .hover(|s| s.bg(p.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.hidden_modules.contains(&module) {
                             this.hidden_modules.remove(&module);
+                            this.ensure_module_cache(module);
                         } else {
                             this.hidden_modules.insert(module);
                             if this.active_module == module {
                                 this.active_module = ModuleId::Trainer;
                                 this.client.set_boss_tab_active(false);
                             }
+                        }
+                        if module == ModuleId::ItemSpawner {
+                            this.client
+                                .set_item_tab_enabled(!this.hidden_modules.contains(&module));
                         }
                         this.persist_config();
                         cx.notify();
@@ -241,6 +278,24 @@ impl AppShell {
                             .color(p.green),
                     )
             };
+
+        let mut theme_seg = segmented_shell(p);
+        for (idx, (lbl, mode)) in [("深色", ThemeMode::Dark), ("浅色", ThemeMode::Light)]
+            .into_iter()
+            .enumerate()
+        {
+            let ent = cx.entity().clone();
+            theme_seg = theme_seg.child(seg_item(
+                ("theme-mode-opt", idx),
+                lbl,
+                self.theme_mode == mode,
+                true,
+                p,
+                move |cx| {
+                    ent.update(cx, |this, cx| this.set_theme_mode(mode, cx));
+                },
+            ));
+        }
 
         let mut hk_seg = segmented_shell(p);
         for (idx, mode) in HotkeyMode::ALL.into_iter().enumerate() {
@@ -266,59 +321,43 @@ impl AppShell {
         let hk_hint = if self.hotkey_mode == HotkeyMode::Off {
             "热键已停用（含 Alt+M）"
         } else {
-            "Alt+M 显隐窗口"
+            "Alt+Backspace 还原 · Alt+M 显隐"
         };
+        let mini_count = self
+            .trainer_view
+            .registry
+            .resolve_mini_toggles(&self.mini_toggles)
+            .len();
 
-        let card = div()
-            .id("settings-modal-card")
-            .w(px(420.0))
-            .max_w(relative(0.92))
-            .rounded(px(10.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
+        let body = div()
             .flex()
             .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .rounded_tl(px(9.0))
-                    .rounded_tr(px(9.0))
-                    .px_4()
-                    .py(px(10.0))
-                    .bg(p.bg)
-                    .border_b_1()
-                    .border_color(p.border)
                     .flex()
-                    .items_center()
                     .justify_between()
+                    .items_center()
+                    .px_4()
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(p.border_subtle)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(IconName::Settings2, 14.0, p.text_secondary))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("设置"),
-                            ),
+                            .child(icon(
+                                if self.theme_mode == ThemeMode::Dark {
+                                    IconName::Moon
+                                } else {
+                                    IconName::Sun
+                                },
+                                13.0,
+                                p.muted,
+                            ))
+                            .child(div().text_sm().text_color(p.text).child("外观主题")),
                     )
-                    .child(
-                        div()
-                            .id("settings-modal-x")
-                            .p_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_active))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_settings_modal = false;
-                                cx.notify();
-                            }))
-                            .child(icon(IconName::X, 13.0, p.muted)),
-                    ),
+                    .child(theme_seg),
             )
             .child(toggle_row("vis-items", "物品生成", ModuleId::ItemSpawner, cx))
             .child(toggle_row("vis-boss", "Boss 挑战", ModuleId::BossRespawn, cx))
@@ -332,10 +371,9 @@ impl AppShell {
                     .justify_between()
                     .items_center()
                     .px_4()
-                    .py(px(8.0))
+                    .py(px(7.5))
                     .border_b_1()
                     .border_color(p.border_subtle)
-                    .cursor_pointer()
                     .hover(|s| s.bg(p.surface_hover))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.auto_mini_in_world = !this.auto_mini_in_world;
@@ -365,8 +403,47 @@ impl AppShell {
             )
             .child(
                 div()
-                    .rounded_bl(px(9.0))
-                    .rounded_br(px(9.0))
+                    .id("open-mini-cfg-row")
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .px_4()
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(p.border_subtle)
+                    .hover(|s| s.bg(p.surface_hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_settings_modal = false;
+                        this.open_mini_cfg_modal(cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(IconName::Settings, 13.0, p.muted))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child("自定义迷你窗功能…"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(format!("已选 {mini_count} 项"))
+                            .child(icon(IconName::ChevronRight, 13.0, p.muted)),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded_bl(px(7.0))
+                    .rounded_br(px(7.0))
                     .flex()
                     .justify_between()
                     .items_center()
@@ -390,35 +467,318 @@ impl AppShell {
                     .child(hk_seg),
             );
 
-        let card_el: AnyElement = if win32::animations_enabled() {
-            let seq = self.modal_seq;
-            card.with_animation(
-                ("settings-modal-in", seq),
-                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(0.6 + 0.4 * delta),
-            )
-            .into_any_element()
-        } else {
-            card.into_any_element()
-        };
+        self.modal_backdrop(
+            "settings-modal",
+            440.0,
+            IconName::Settings2,
+            p.text_secondary,
+            "设置",
+            body,
+            p,
+            |this, _| this.show_settings_modal = false,
+            cx,
+        )
+    }
 
-        div()
-            .id("settings-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x1f1e1c48))
+    pub(super) fn mini_config_modal(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let candidates = self.trainer_view.registry.all_mini_candidates();
+        let selected_count = self
+            .trainer_view
+            .registry
+            .resolve_mini_toggles(&self.mini_toggles)
+            .len();
+        let (est_w, est_h) = mini_window_size(
+            selected_count,
+            self.mini_show_speed,
+            self.mini_show_damage,
+            self.mini_show_slots,
+        );
+
+        let ent_p6 = cx.entity().clone();
+        let ent_p12 = cx.entity().clone();
+        let ent_p15 = cx.entity().clone();
+        let presets = div()
             .flex()
             .items_center()
-            .justify_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.show_settings_modal = false;
+            .gap(px(4.0))
+            .child(action_btn("mini-pre-6", None, "精简 6", true, p, move |cx| {
+                ent_p6.update(cx, |this, cx| {
+                    this.mini_toggles = vec![1, 2, 3, 4, 7, 24];
+                    this.mini_show_speed = false;
+                    this.mini_show_damage = false;
+                    this.mini_show_slots = true;
+                    this.persist_config();
                     cx.notify();
-                }),
+                });
+            }))
+            .child(action_btn("mini-pre-12", None, "推荐 12", true, p, move |cx| {
+                ent_p12.update(cx, |this, cx| {
+                    this.mini_toggles = FeatureRegistry::default_mini_ids();
+                    this.mini_show_speed = true;
+                    this.mini_show_damage = true;
+                    this.mini_show_slots = true;
+                    this.persist_config();
+                    cx.notify();
+                });
+            }))
+            .child(action_btn("mini-pre-15", None, "全功能 15", true, p, move |cx| {
+                ent_p15.update(cx, |this, cx| {
+                    this.mini_toggles =
+                        vec![1, 2, 3, 4, 7, 10, 9, 24, 25, 16, 33, 15, 8, 5, 11];
+                    this.mini_show_speed = true;
+                    this.mini_show_damage = true;
+                    this.mini_show_slots = true;
+                    this.persist_config();
+                    cx.notify();
+                });
+            }));
+
+        let mut grid = div().flex().flex_col().gap(px(5.0));
+        for chunk in candidates.chunks(3) {
+            let mut row = div().flex().gap(px(5.0));
+            for c_idx in 0..3 {
+                if let Some(spec) = chunk.get(c_idx) {
+                    let raw_id = spec.id.0;
+                    let checked = self.mini_toggles.contains(&raw_id);
+                    let lbl = spec.mini_label.unwrap_or(spec.title);
+                    row = row.child(
+                        div()
+                            .id(("mcfg-item", raw_id as usize))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(28.0))
+                            .px(px(8.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(if checked {
+                                rgba(0x00000000).into()
+                            } else {
+                                p.border
+                            })
+                            .bg(if checked {
+                                p.active_cell_bg
+                            } else {
+                                p.surface
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .hover(|s| {
+                                s.bg(if checked {
+                                    p.active_cell_hover
+                                } else {
+                                    p.surface_hover
+                                })
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(pos) =
+                                    this.mini_toggles.iter().position(|&id| id == raw_id)
+                                {
+                                    this.mini_toggles.remove(pos);
+                                } else {
+                                    this.mini_toggles.push(raw_id);
+                                }
+                                this.persist_config();
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(7.0))
+                                    .rounded_full()
+                                    .bg(if checked { p.green } else { p.border_strong }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if checked {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if checked { p.text } else { p.text_secondary })
+                                    .truncate()
+                                    .child(lbl),
+                            ),
+                    );
+                } else {
+                    row = row.child(div().flex_1());
+                }
+            }
+            grid = grid.child(row);
+        }
+
+        let bar_chip = |id: &'static str,
+                        lbl: &'static str,
+                        checked: bool,
+                        on_tap: fn(&mut AppShell)| {
+            div()
+                .id(id)
+                .px(px(9.0))
+                .py(px(5.0))
+                .rounded_md()
+                .border_1()
+                .border_color(if checked {
+                    rgba(0x00000000).into()
+                } else {
+                    p.border
+                })
+                .bg(if checked {
+                    p.active_cell_bg
+                } else {
+                    p.surface
+                })
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_xs()
+                .font_weight(if checked {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if checked { p.text } else { p.text_secondary })
+                .hover(|s| {
+                    s.bg(if checked {
+                        p.active_cell_hover
+                    } else {
+                        p.surface_hover
+                    })
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    on_tap(this);
+                    this.persist_config();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(if checked { p.green } else { p.border_strong }),
+                )
+                .child(lbl)
+        };
+
+        let ent_done = cx.entity().clone();
+        let body = div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .max_h(px(400.0))
+                    .overflow_y_scrollbar()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text_secondary)
+                                    .child("勾选快捷开关（3 列排布，自动计算高度）"),
+                            )
+                            .child(presets),
+                    )
+                    .child(grid)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .pt_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text_secondary)
+                                    .child("快捷栏显示"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(6.0))
+                                    .child(bar_chip(
+                                        "mcfg-bar-spd",
+                                        "移速条 (+28px)",
+                                        self.mini_show_speed,
+                                        |s| s.mini_show_speed = !s.mini_show_speed,
+                                    ))
+                                    .child(bar_chip(
+                                        "mcfg-bar-dmg",
+                                        "伤害条 (+28px)",
+                                        self.mini_show_damage,
+                                        |s| s.mini_show_damage = !s.mini_show_damage,
+                                    ))
+                                    .child(bar_chip(
+                                        "mcfg-bar-slots",
+                                        "传送/还原栏 (+28px)",
+                                        self.mini_show_slots,
+                                        |s| s.mini_show_slots = !s.mini_show_slots,
+                                    )),
+                            ),
+                    ),
             )
-            .child(card_el)
+            .child(
+                div()
+                    .rounded_bl(px(7.0))
+                    .rounded_br(px(7.0))
+                    .px_4()
+                    .py(px(9.0))
+                    .bg(p.sidebar)
+                    .border_t_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(format!(
+                                "预计尺寸：{:.0}×{:.0}（{selected_count} 项开关）",
+                                est_w, est_h
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("mcfg-done-btn")
+                            .px(px(12.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(p.accent)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.primary_fg)
+                            .hover(|s| s.bg(p.accent_hover))
+                            .on_click(move |_, _, cx| {
+                                ent_done.update(cx, |this, cx| {
+                                    this.show_mini_cfg_modal = false;
+                                    cx.notify();
+                                });
+                            })
+                            .child("完成"),
+                    ),
+            );
+
+        self.modal_backdrop(
+            "mini-cfg-modal",
+            520.0,
+            IconName::Settings,
+            p.accent,
+            "自定义迷你窗功能",
+            body,
+            p,
+            |this, _| this.show_mini_cfg_modal = false,
+            cx,
+        )
     }
 
     pub(super) fn night_boss_modal(
@@ -434,57 +794,9 @@ impl AppShell {
         let ent_cancel = cx.entity().clone();
         let ent_confirm = cx.entity().clone();
 
-        let card = div()
-            .id("night-boss-modal-card")
-            .w(px(400.0))
-            .max_w(relative(0.92))
-            .rounded(px(10.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
+        let body = div()
             .flex()
             .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .rounded_tl(px(9.0))
-                    .rounded_tr(px(9.0))
-                    .px_4()
-                    .py(px(10.0))
-                    .bg(p.bg)
-                    .border_b_1()
-                    .border_color(p.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(icon(IconName::Moon, 14.0, p.accent))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("需要夜晚时间"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("night-boss-modal-x")
-                            .p_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_active))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.pending_night_boss = None;
-                                cx.notify();
-                            }))
-                            .child(icon(IconName::X, 13.0, p.muted)),
-                    ),
-            )
             .child(
                 div()
                     .px_4()
@@ -498,11 +810,11 @@ impl AppShell {
             )
             .child(
                 div()
-                    .rounded_bl(px(9.0))
-                    .rounded_br(px(9.0))
+                    .rounded_bl(px(7.0))
+                    .rounded_br(px(7.0))
                     .px_4()
                     .py(px(10.0))
-                    .bg(p.bg)
+                    .bg(p.sidebar)
                     .border_t_1()
                     .border_color(p.border_subtle)
                     .flex()
@@ -511,7 +823,7 @@ impl AppShell {
                     .gap_2()
                     .child(action_btn(
                         "night-boss-cancel",
-                        None,
+                        Some(IconName::X),
                         "取消",
                         true,
                         p,
@@ -534,58 +846,43 @@ impl AppShell {
                             .bg(p.accent)
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.surface)
-                            .cursor_pointer()
+                            .text_color(p.primary_fg)
                             .hover(|s| s.bg(p.accent_hover))
                             .on_click(move |_, _, cx| {
                                 ent_confirm.update(cx, |this, cx| {
                                     this.pending_night_boss = None;
+                                    if !this.snap.connected || !this.snap.telemetry.in_world {
+                                        cx.notify();
+                                        return;
+                                    }
                                     this.client
                                         .run_action(ActionCommand::SetTime { hour: 22, minute: 0 });
-                                    this.client.run_action(ActionCommand::ResetEventFlags {
-                                        flags: flags.clone(),
-                                        reload_world: true,
-                                        warp_target: Some(warp_target),
-                                    });
-                                    this.client.show_toast(format!(
-                                        "已将锁定时间调至夜晚并复活前往 {name} 雾门"
-                                    ));
+                                    this.client.run_action_with_toast(
+                                        ActionCommand::ResetEventFlags {
+                                            flags: flags.clone(),
+                                            reload_world: true,
+                                            warp_target: Some(warp_target),
+                                        },
+                                        format!("已将锁定时间调至夜晚并复活前往 {name} 雾门"),
+                                    );
                                     cx.notify();
                                 });
                             })
-                            .child(icon(IconName::Moon, 12.0, p.surface))
+                            .child(icon(IconName::Moon, 12.0, p.primary_fg))
                             .child("调整为夜晚并复活"),
                     ),
             );
 
-        let card_el: AnyElement = if win32::animations_enabled() {
-            let seq = self.modal_seq;
-            card.with_animation(
-                ("night-boss-modal-in", seq),
-                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(0.6 + 0.4 * delta),
-            )
-            .into_any_element()
-        } else {
-            card.into_any_element()
-        };
-
-        div()
-            .id("night-boss-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x1f1e1c48))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.pending_night_boss = None;
-                    cx.notify();
-                }),
-            )
-            .child(card_el)
+        self.modal_backdrop(
+            "night-boss-modal",
+            400.0,
+            IconName::Moon,
+            p.night_badge,
+            "需要夜晚时间",
+            body,
+            p,
+            |this, _| this.pending_night_boss = None,
+            cx,
+        )
     }
 }
