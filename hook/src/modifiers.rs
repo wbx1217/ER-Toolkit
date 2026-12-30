@@ -8,7 +8,7 @@ use eldenring::cs::{
 use fromsoftware_shared::FromStatic;
 
 use crate::log_line;
-use crate::ops::{dbg_flag_mut, dbg_flags_mut, main_player_mut};
+use crate::ops::{dbg_flag_mut, dbg_flags_mut, main_player_mut, write_stealth_dbg_flags};
 use crate::parry;
 use crate::patch;
 use crate::pickup;
@@ -260,6 +260,9 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
             flags.all_no_attack = orig_no_attack;
             flags.all_no_move = orig_no_move;
         }
+        if let Some((orig_hide, orig_silence)) = rollback.orig_stealth.take() {
+            write_stealth_dbg_flags(flags, orig_hide, orig_silence);
+        }
         rollback.dbg_flags_reset_pending = false;
     }
 
@@ -338,12 +341,15 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
     let cur_session = current_session_id();
     if rollback.last_session_id != 0 && cur_session != 0 && cur_session != rollback.last_session_id
     {
-        log_line("character switch detected; rolling back active modifiers");
-        rollback_all(rollback);
+        log_line("character switch detected; preserving active modifiers for new character");
+        if rollback.pending_warp.is_some() {
+            patch::uninstall_warp_hooks(rollback);
+        }
+        let new_char_rune_arc = unsafe { player.player_game_data.as_ref().rune_arc_active };
+        rollback.prepare_character_switch(new_char_rune_arc);
+        rollback.saw_title_screen = true;
+        rollback.was_in_world = false;
         rollback.last_session_id = cur_session;
-        rollback.was_in_world = true;
-        rollback.saw_title_screen = false;
-        return;
     }
 
     // Re-enforce singleton/param-backed toggles after returning from loading or title screen.
@@ -359,6 +365,8 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
                 } else if id == er_protocol::ids::DISABLE_ENEMY_AI {
                     flags.all_no_attack = true;
                     flags.all_no_move = true;
+                } else if id == er_protocol::ids::STEALTH_MODE {
+                    write_stealth_dbg_flags(flags, true, true);
                 }
             }
         }
@@ -441,6 +449,20 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         if data.max_hp > 0 {
             data.hp = data.max_hp;
         }
+    }
+
+    if rollback.infinite_great_rune_active {
+        unsafe {
+            player.player_game_data.as_mut().rune_arc_active = true;
+        }
+        rollback.great_rune_reset_pending = false;
+    } else if rollback.great_rune_reset_pending {
+        if let Some(orig) = rollback.orig_rune_arc_active.take() {
+            unsafe {
+                player.player_game_data.as_mut().rune_arc_active = orig;
+            }
+        }
+        rollback.great_rune_reset_pending = false;
     }
 
     if rollback.immune_status_active {
@@ -528,8 +550,14 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
             flags.all_no_attack = orig_no_attack;
             flags.all_no_move = orig_no_move;
         }
+        if let Some((orig_hide, orig_silence)) = rollback.orig_stealth.take() {
+            write_stealth_dbg_flags(flags, orig_hide, orig_silence);
+        }
         rollback.dbg_flags_reset_pending = false;
-    } else if !rollback.orig_dbg_flags.is_empty() || rollback.orig_enemy_ai.is_some() {
+    } else if !rollback.orig_dbg_flags.is_empty()
+        || rollback.orig_enemy_ai.is_some()
+        || rollback.orig_stealth.is_some()
+    {
         rollback.dbg_flags_reset_pending = true;
     }
 
@@ -603,6 +631,23 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
             rollback.god_mode_reset_pending = false;
         } else {
             rollback.god_mode_reset_pending = true;
+        }
+    }
+
+    if rollback.infinite_great_rune_active
+        || rollback.great_rune_reset_pending
+        || rollback.orig_rune_arc_active.is_some()
+    {
+        rollback.infinite_great_rune_active = false;
+        if let Some(player) = main_player_mut() {
+            if let Some(orig) = rollback.orig_rune_arc_active.take() {
+                unsafe {
+                    player.player_game_data.as_mut().rune_arc_active = orig;
+                }
+            }
+            rollback.great_rune_reset_pending = false;
+        } else {
+            rollback.great_rune_reset_pending = rollback.orig_rune_arc_active.is_some();
         }
     }
 

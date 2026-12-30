@@ -1,6 +1,6 @@
 use eldenring::cs::{
-    CSEventFlagMan, CSEventManImp, ChrInsExt, GameDataMan, PlayerIns, TimeTransitionParams,
-    WorldAreaTime, WorldChrMan, WorldChrManDbg, WorldChrManDbgFlags,
+    CSEventFlagMan, CSEventManImp, ChrInsExt, GameDataMan, PlayerGameData, PlayerIns,
+    TimeTransitionParams, WorldAreaTime, WorldChrMan, WorldChrManDbg, WorldChrManDbgFlags,
 };
 use eldenring::position::{BlockPosition, PositionDelta};
 use er_protocol::{
@@ -22,6 +22,28 @@ use crate::world;
 
 const OVERWORLD_GRID_SIZE: f32 = 256.0;
 const INSTANT_WARP_MAX_DIST_SQ: f32 = 220.0 * 220.0;
+
+const _: () = assert!(std::mem::offset_of!(WorldChrManDbgFlags, all_no_magic_qty_consume) == 0x07);
+const _: () = assert!(std::mem::offset_of!(WorldChrManDbgFlags, all_no_dead) == 0x0A);
+const _: () = assert!(std::mem::offset_of!(PlayerIns, player_game_data) == 0x580);
+const _: () = assert!(std::mem::offset_of!(PlayerGameData, rune_arc_active) == 0xFF);
+
+pub(crate) fn read_stealth_dbg_flags(flags: &WorldChrManDbgFlags) -> (bool, bool) {
+    let base = flags as *const WorldChrManDbgFlags as *const u8;
+    unsafe { (*base.add(0x08) != 0, *base.add(0x09) != 0) }
+}
+
+pub(crate) fn write_stealth_dbg_flags(
+    flags: &mut WorldChrManDbgFlags,
+    hide: bool,
+    silence: bool,
+) {
+    let base = flags as *mut WorldChrManDbgFlags as *mut u8;
+    unsafe {
+        *base.add(0x08) = u8::from(hide);
+        *base.add(0x09) = u8::from(silence);
+    }
+}
 
 fn to_overworld_absolute(pos: [f32; 3], block_id: u32) -> [f32; 3] {
     let area = (block_id >> 24) & 0xFF;
@@ -87,6 +109,7 @@ pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookR
         HookRequest::Ping => HookResponse::Pong,
         HookRequest::GetCapabilities => HookResponse::Capabilities(collect_capabilities(rollback)),
         HookRequest::GetTelemetry => HookResponse::Telemetry(collect_telemetry(rollback)),
+        HookRequest::GetTargetSnapshot => HookResponse::Target(crate::target::sample_locked_target()),
         HookRequest::QueryEventFlags(flags) => query_event_flags(flags),
         HookRequest::DumpBonfires => world::dump_bonfires(),
         HookRequest::FetchLocalizedNames(ids) => world::fetch_localized_names(ids),
@@ -143,8 +166,8 @@ fn collect_capabilities(rollback: &RollbackManager) -> Vec<FeatureCapability> {
         cap(ids::INCOMING_DAMAGE_MULT, dmg_ok, VER_MSG),
         cap(ids::PARRY_ASSIST, parry_assist_ok, VER_MSG),
         cap(ids::FULL_FRAME_PARRY, full_parry_ok, VER_MSG),
-        cap(ids::STEALTH_MODE, false, "即将支持"),
-        cap(ids::INFINITE_GREAT_RUNE, false, "即将支持"),
+        cap(ids::STEALTH_MODE, dbg_ok, WAIT_MSG),
+        cap(ids::INFINITE_GREAT_RUNE, true, WAIT_MSG),
         cap(ids::FREEZE_TIME, time_ok, WAIT_MSG),
         cap(ids::PLAYER_SPEED, true, WAIT_MSG),
         cap(ids::SHOW_ALL_MAPS, map_dbg_ok, VER_MSG),
@@ -226,13 +249,54 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             let Some(flags) = dbg_flags_mut() else {
                 return HookResponse::Error("请先进入游戏世界".into());
             };
-            if rollback.orig_enemy_ai.is_none() {
-                rollback.orig_enemy_ai = Some((flags.all_no_attack, flags.all_no_move));
+            if enabled {
+                rollback
+                    .orig_enemy_ai
+                    .get_or_insert((flags.all_no_attack, flags.all_no_move));
+                flags.all_no_attack = true;
+                flags.all_no_move = true;
+            } else {
+                let (orig_no_attack, orig_no_move) =
+                    rollback.orig_enemy_ai.take().unwrap_or((false, false));
+                flags.all_no_attack = orig_no_attack;
+                flags.all_no_move = orig_no_move;
             }
-            flags.all_no_attack = enabled;
-            flags.all_no_move = enabled;
             rollback.set_toggle_state(ids::DISABLE_ENEMY_AI, enabled);
             log_line(&format!("DISABLE_ENEMY_AI = {enabled}"));
+            HookResponse::Ack
+        }
+        (ids::STEALTH_MODE, FeatureValue::Bool(enabled)) => {
+            let Some(flags) = dbg_flags_mut() else {
+                return HookResponse::Error("请先进入游戏世界".into());
+            };
+            if enabled {
+                rollback
+                    .orig_stealth
+                    .get_or_insert_with(|| read_stealth_dbg_flags(flags));
+                write_stealth_dbg_flags(flags, true, true);
+            } else {
+                let (orig_hide, orig_silence) = rollback.orig_stealth.take().unwrap_or((false, false));
+                write_stealth_dbg_flags(flags, orig_hide, orig_silence);
+            }
+            rollback.set_toggle_state(ids::STEALTH_MODE, enabled);
+            log_line(&format!("STEALTH_MODE = {enabled}"));
+            HookResponse::Ack
+        }
+        (ids::INFINITE_GREAT_RUNE, FeatureValue::Bool(enabled)) => {
+            rollback.infinite_great_rune_active = enabled;
+            if let Some(player) = main_player_mut() {
+                let pgd = unsafe { player.player_game_data.as_mut() };
+                if enabled {
+                    rollback.orig_rune_arc_active.get_or_insert(pgd.rune_arc_active);
+                    pgd.rune_arc_active = true;
+                } else {
+                    let orig = rollback.orig_rune_arc_active.take().unwrap_or(false);
+                    pgd.rune_arc_active = orig;
+                }
+                rollback.great_rune_reset_pending = false;
+            }
+            rollback.set_toggle_state(ids::INFINITE_GREAT_RUNE, enabled);
+            log_line(&format!("INFINITE_GREAT_RUNE = {enabled}"));
             HookResponse::Ack
         }
         (ids::GOD_MODE, FeatureValue::Bool(enabled)) => {
@@ -699,7 +763,8 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
 
 #[cfg(test)]
 mod tests {
-    use super::to_overworld_absolute;
+    use super::{read_stealth_dbg_flags, to_overworld_absolute, write_stealth_dbg_flags};
+    use eldenring::cs::WorldChrManDbgFlags;
 
     #[test]
     fn converts_overworld_blocks_with_256m_grid_offset() {
@@ -719,5 +784,27 @@ mod tests {
             to_overworld_absolute([21.23, -7.15, -11.37], dungeon_block),
             [21.23, -7.15, -11.37]
         );
+    }
+
+    #[test]
+    fn stealth_dbg_flags_touch_only_offsets_08_and_09() {
+        let mut flags: WorldChrManDbgFlags = unsafe { std::mem::zeroed() };
+        assert_eq!(read_stealth_dbg_flags(&flags), (false, false));
+
+        write_stealth_dbg_flags(&mut flags, true, true);
+        assert_eq!(read_stealth_dbg_flags(&flags), (true, true));
+        assert!(!flags.all_no_magic_qty_consume);
+        assert!(!flags.all_no_dead);
+
+        write_stealth_dbg_flags(&mut flags, true, false);
+        assert_eq!(read_stealth_dbg_flags(&flags), (true, false));
+
+        // Non-0/1 raw byte values are treated safely as true.
+        let raw = &mut flags as *mut WorldChrManDbgFlags as *mut u8;
+        unsafe {
+            *raw.add(0x08) = 0;
+            *raw.add(0x09) = 2;
+        }
+        assert_eq!(read_stealth_dbg_flags(&flags), (false, true));
     }
 }

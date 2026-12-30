@@ -13,6 +13,7 @@ pub struct PendingBlockWarp {
 pub struct RollbackManager {
     pub orig_dbg_flags: HashMap<FeatureId, bool>,
     pub orig_enemy_ai: Option<(bool, bool)>,
+    pub orig_stealth: Option<(bool, bool)>,
     pub orig_show_all_maps: Option<bool>,
     pub orig_show_all_graces: Option<bool>,
     pub orig_no_rune_loss: Option<[u8; 6]>,
@@ -40,6 +41,9 @@ pub struct RollbackManager {
     pub god_mode_reset_pending: bool,
     pub inf_hp_active: bool,
     pub immune_status_active: bool,
+    pub infinite_great_rune_active: bool,
+    pub orig_rune_arc_active: Option<bool>,
+    pub great_rune_reset_pending: bool,
     pub player_speed: Option<f32>,
     /// Deferred reset to 1.0 if player pointer was unavailable during speed reset/rollback.
     pub speed_reset_pending: bool,
@@ -76,6 +80,7 @@ impl Default for RollbackManager {
         Self {
             orig_dbg_flags: HashMap::new(),
             orig_enemy_ai: None,
+            orig_stealth: None,
             orig_show_all_maps: None,
             orig_show_all_graces: None,
             orig_no_rune_loss: None,
@@ -102,6 +107,9 @@ impl Default for RollbackManager {
             god_mode_reset_pending: false,
             inf_hp_active: false,
             immune_status_active: false,
+            infinite_great_rune_active: false,
+            orig_rune_arc_active: None,
+            great_rune_reset_pending: false,
             player_speed: None,
             speed_reset_pending: false,
             light_mode: 0,
@@ -140,6 +148,7 @@ impl RollbackManager {
     pub fn has_continuous_work(&self) -> bool {
         self.has_any_active_mod()
             || self.god_mode_reset_pending
+            || self.great_rune_reset_pending
             || self.speed_reset_pending
             || self.mount_speed_reset_pending
             || self.dbg_flags_reset_pending
@@ -161,5 +170,88 @@ impl RollbackManager {
 
     pub fn current_speed(&self) -> f32 {
         self.player_speed.unwrap_or(1.0)
+    }
+
+    /// Resets character-instance-scoped transient state on character switch
+    /// while keeping all active modifier toggles enabled.
+    pub fn prepare_character_switch(&mut self, new_char_rune_arc_active: bool) {
+        self.scaled_buff_orig.clear();
+        self.rest_countdown = None;
+        self.light_reapply_delay = 0;
+        self.god_mode_reset_pending = false;
+        self.speed_reset_pending = false;
+        self.mount_speed_reset_pending = false;
+        self.sentry_remove_pending = false;
+        self.light_remove_pending = false;
+        self.great_rune_reset_pending = false;
+        self.orig_rune_arc_active = self
+            .infinite_great_rune_active
+            .then_some(new_char_rune_arc_active);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RollbackManager;
+    use er_protocol::ids;
+
+    #[test]
+    fn great_rune_reset_pending_keeps_continuous_work_active() {
+        let mut rb = RollbackManager::default();
+        assert!(!rb.has_continuous_work());
+        rb.great_rune_reset_pending = true;
+        assert!(rb.has_continuous_work());
+        rb.great_rune_reset_pending = false;
+        assert!(!rb.has_continuous_work());
+    }
+
+    #[test]
+    fn character_switch_preserves_toggles_recaptures_great_rune_and_clears_stale_pending() {
+        let mut rb = RollbackManager {
+            active_toggles: vec![
+                ids::STEALTH_MODE,
+                ids::INFINITE_GREAT_RUNE,
+                ids::FREEZE_TIME,
+            ],
+            infinite_great_rune_active: true,
+            orig_rune_arc_active: Some(false),
+            freeze_time_active: true,
+            god_mode_reset_pending: true,
+            speed_reset_pending: true,
+            mount_speed_reset_pending: true,
+            sentry_remove_pending: true,
+            light_remove_pending: true,
+            great_rune_reset_pending: true,
+            rest_countdown: Some(5),
+            light_reapply_delay: 2,
+            ..Default::default()
+        };
+        rb.scaled_buff_orig.insert(0x1234, 60.0);
+
+        rb.prepare_character_switch(true);
+
+        assert_eq!(
+            rb.active_toggles,
+            vec![
+                ids::STEALTH_MODE,
+                ids::INFINITE_GREAT_RUNE,
+                ids::FREEZE_TIME,
+            ]
+        );
+        assert!(rb.infinite_great_rune_active);
+        assert_eq!(rb.orig_rune_arc_active, Some(true));
+        assert!(!rb.god_mode_reset_pending);
+        assert!(!rb.speed_reset_pending);
+        assert!(!rb.mount_speed_reset_pending);
+        assert!(!rb.sentry_remove_pending);
+        assert!(!rb.light_remove_pending);
+        assert!(!rb.great_rune_reset_pending);
+        assert_eq!(rb.rest_countdown, None);
+        assert_eq!(rb.light_reapply_delay, 0);
+        assert!(rb.scaled_buff_orig.is_empty());
+
+        rb.infinite_great_rune_active = false;
+        rb.prepare_character_switch(true);
+        assert_eq!(rb.orig_rune_arc_active, None);
     }
 }

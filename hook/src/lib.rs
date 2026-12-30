@@ -6,6 +6,7 @@ mod patch;
 mod pickup;
 mod pipe;
 mod rollback;
+mod target;
 mod world;
 
 use std::collections::VecDeque;
@@ -87,7 +88,12 @@ impl MainThreadDispatcher {
         }
     }
 
-    fn dispatch(&self, req: HookRequest, timeout: Duration, cancel_on_timeout: bool) -> HookResponse {
+    fn dispatch(
+        &self,
+        req: HookRequest,
+        timeout: Option<Duration>,
+        cancel_on_timeout: bool,
+    ) -> HookResponse {
         let (tx, rx) = mpsc::channel();
         let cancel = cancel_on_timeout.then(|| Arc::new(AtomicBool::new(false)));
         {
@@ -98,9 +104,13 @@ impl MainThreadDispatcher {
             q.push_back((req, tx, cancel.clone()));
             self.has_work.store(true, Ordering::Release);
         }
-        match rx.recv_timeout(timeout) {
+        let recv = match timeout {
+            Some(dur) => rx.recv_timeout(dur).map_err(|_| ()),
+            None => rx.recv().map_err(|_| ()),
+        };
+        match recv {
             Ok(resp) => resp,
-            Err(_) => {
+            Err(()) => {
                 if let Some(flag) = cancel {
                     flag.store(true, Ordering::Release);
                 }
@@ -174,7 +184,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
                     break;
                 }
             };
-            let resp = dispatcher.dispatch(req, Duration::from_secs(2), true);
+            let resp = dispatcher.dispatch(req, Some(Duration::from_secs(2)), true);
             if let Err(e) = er_protocol::write_frame(&mut pipe, &resp) {
                 log_line(&format!("pipe write error: {e}"));
                 break;
@@ -183,7 +193,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
 
         let _ = dispatcher.dispatch(
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
-            Duration::from_secs(2),
+            None,
             false,
         );
         log_line("rollback complete; awaiting next client");
@@ -254,14 +264,14 @@ mod tests {
 
         let resp_cancelled = dispatcher.dispatch(
             HookRequest::Ping,
-            Duration::from_millis(10),
+            Some(Duration::from_millis(10)),
             true,
         );
         assert!(matches!(resp_cancelled, HookResponse::Error(_)));
 
         let resp_kept = dispatcher.dispatch(
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
-            Duration::from_millis(10),
+            Some(Duration::from_millis(10)),
             false,
         );
         assert!(matches!(resp_kept, HookResponse::Error(_)));
@@ -280,5 +290,40 @@ mod tests {
             seen[0],
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll)
         ));
+    }
+
+    #[test]
+    fn dispatcher_waits_for_blocking_rollback_completion() {
+        let dispatcher = Arc::new(MainThreadDispatcher::new());
+        let bg = Arc::clone(&dispatcher);
+        let handle = std::thread::spawn(move || {
+            bg.dispatch(
+                HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
+                None,
+                false,
+            )
+        });
+
+        let mut rollback = RollbackManager::default();
+        let mut ran = false;
+        while !ran {
+            dispatcher.drain_and_process(
+                &mut rollback,
+                |req, _| {
+                    assert!(matches!(
+                        req,
+                        HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll)
+                    ));
+                    ran = true;
+                    HookResponse::Ack
+                },
+                |_| {},
+            );
+            if !ran {
+                std::thread::yield_now();
+            }
+        }
+
+        assert_eq!(handle.join().unwrap(), HookResponse::Ack);
     }
 }

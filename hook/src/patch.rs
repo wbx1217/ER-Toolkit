@@ -359,14 +359,13 @@ pub(crate) fn set_no_rune_loss(enabled: bool, rollback: &mut RollbackManager) ->
         }
         rollback.orig_no_rune_loss = Some(orig_rune);
 
-        let orig_arc = if let Some(b) = rollback.orig_no_rune_arc {
-            b
-        } else {
-            let b = unsafe { *(arc_addr as *const u8) };
-            b
-        };
-        if orig_arc == 0x74 && arc_addr != 0 && unsafe { patch_code_bytes(arc_addr, &[0xEB]) } {
-            rollback.orig_no_rune_arc = Some(orig_arc);
+        if arc_addr != 0 {
+            let orig_arc = rollback
+                .orig_no_rune_arc
+                .unwrap_or_else(|| unsafe { *(arc_addr as *const u8) });
+            if orig_arc == 0x74 && unsafe { patch_code_bytes(arc_addr, &[0xEB]) } {
+                rollback.orig_no_rune_arc = Some(orig_arc);
+            }
         }
     } else {
         if let Some(orig) = rollback.orig_no_rune_loss.take() {
