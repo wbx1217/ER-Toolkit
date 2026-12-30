@@ -15,9 +15,9 @@ ER-Toolkit/
 │   ├── crates/er-modmgr/       # (Reserved) Lossless ME3 profile (toml_edit) & mod config orchestration
 │   └── app/                    # Thin GPUI shell (gpui-kit = "1.2.0", default-features = false,
 │                               #   features = ["gpui-pre", "component", "assets"])
-│       └── src/{catalog.rs, shell/{mod,sidebar,mini,modals,ui}.rs, panels/{trainer,items,bosses,saves,mods,compendium}.rs}
+│       └── src/{catalog.rs, hud/mod.rs, shell/{mod,sidebar,mini,modals,ui}.rs, panels/{trainer,items,bosses,saves,mods,compendium}.rs}
 ├── hook/                       # Standalone Cargo root ([workspace], cdylib, panic="abort", lto="thin", opt-level="z", strip=true)
-│   ├── src/{lib,aob,pipe,rollback,ops,modifiers,patch,parry,pickup,world}.rs
+│   ├── src/{lib,aob,pipe,rollback,ops,modifiers,patch,parry,pickup,target,world}.rs
 │   └── fromsoftware-rs pinned to rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" (Ww2720 == 2.7.2.0)
 └── docs/
     ├── architecture.md         # This file
@@ -56,18 +56,20 @@ ER-Toolkit/
 - **Zero-overhead idle fast path:** `ConnectNamedPipe` blocks in the kernel (`PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS`, 0% CPU when UI is closed). `FrameEnd` checks an `AtomicBool` (`Acquire`) before touching any mutex or game memory.
 - **Transition Guard & Character Session Lifecycle:**
   - Verify `WorldChrMan::instance()` → `main_player.is_some()` and `GameDataMan::instance()` before any gameplay write.
-  - `TelemetrySnapshot.session_id` hashes `(GameMan.save_slot, PlayerGameData.character_name)` via FNV-1a (`0` when not in world). Character switches automatically trigger `rollback_all` and clear UI Boss cache; returning from loading/title screen re-enforces singleton/param-backed toggles and re-anchors `FREEZE_TIME` when coming back from Title Screen.
+  - `TelemetrySnapshot.session_id` hashes `(GameMan.save_slot, PlayerGameData.character_name)` via FNV-1a (`0` when not in world). Character switches preserve active toggles while resetting character-scoped transient state (re-capturing Great Rune baseline, re-anchoring `FREEZE_TIME`, clearing pending warps/deferred flags, and clearing UI Boss cache); returning from loading/title screen re-enforces singleton/param-backed toggles and re-anchors `FREEZE_TIME` when coming back from Title Screen.
   - Deferred rollback flags (`dbg_flags_reset_pending`, `time_reset_pending`, `pickup_ranges_restore_pending`, `sentry_remove_pending`, `light_remove_pending`, `mount_speed_reset_pending`, `god_mode_reset_pending`, `speed_reset_pending`) guarantee cleanup even if singletons or `main_player` are temporarily unavailable during disconnect/loading.
 - **Declarative Continuous Invariant Rule:** Fields reset by engine transitions (`WorldAreaTime`, loading screens, death, bonfire rest, dismount) are enforced inside `modifiers::apply_continuous_modifiers()`. `SpecialEffectEntry` mutations traverse the linked list via raw `*mut` pointers from `&mut self` (never casting `&T -> *mut T`), storing original buff durations in `HashMap<usize, f32>` to prevent compounding.
 - **Strict AOB & Capability Contract:** All 17 engine addresses (including `MapItemMan`) resolve purely via AOB signatures with zero blind hardcoded RVA fallbacks. `GetCapabilities` validates live AOBs and opcodes; missing/conflicting signatures return `available: false` with a user-facing reason, and the UI disables only those controls with an `不可用` badge.
 - **Auto Pickup Hook:** `hook/src/pickup.rs` hooks `CSActionButtonManImp::ExecActionButton` and scales only enabled `MATERIAL_IDS` (minus optional `MINE_STONE_IDS`) and `ENEMY_DROP_IDS` in `ActionButtonParam`, leaving chests, graces, world items, and lost runes at vanilla 1x range.
+- **Target HUD Sampler (`hook/src/target.rs`):** Pure read-only snapshot via `fromsoftware-rs` (`WorldChrMan::main_player.locked_on_enemy`, `ChrInsModuleContainer`, `CSChrSuperArmorModule`, `ChrResistModule`, `SoloParamRepository::<NpcParam>`, active `SpecialEffect` `damage_cut_rate` folding). Zero new AOBs, zero DX12 hooks, zero game memory writes. Polled only while `hud_active && in_world` (default 20Hz).
+- **Target HUD Overlay (`app/src/hud/mod.rs`):** Secondary frameless GPUI `WindowKind::PopUp` + `WindowBackgroundAppearance::Transparent` window using Win32 `WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT` (no `SetLayeredWindowAttributes`, keeping DirectComposition per-pixel alpha) when locked, cleared in drag-positioning mode. Binds visibility & client rect to foreground `eldenring.exe`; embeds 22 compressed Elden Ring PNGs (`245.3 KB`) under `app/assets/hud/`.
 - **Save safety:** `RollingFileSaveAdapter` lazily re-discovers the most recently modified `%APPDATA%\EldenRing\<steam_id>\ER0000.sl2`, serializes backups under lock, writes atomically via `.tmp` + rename, and prunes only `ER0000_*.sl2`.
 - **IPC Concurrency Hygiene:** `app/src/ipc.rs` uses per-field sequence-tracked `PendingOverrides` (no global 400ms mask), atomic lock-held RMW helpers (`toggle_bool`, `toggle_pickup_mask_bit`, `adjust_int`), post-Ack success toasts, and batched CJK-filtered `FetchLocalizedNames`.
 - **Diagnostic logging:** Lightweight timestamped hook logs live at `%TEMP%\er_hook.log`.
 
 ## 5. Interface Contract Summary
 
-- `er-protocol`: `FeatureId(u16)`, `FeatureValue::{Bool, Int, Float}`, `BlockWarpTarget`, `validate_item_gib`, `pickup_mask`, `ids::{GOD_MODE..SPIRIT_ASH_BLESSING, PARRY_ASSIST, FULL_FRAME_PARRY, AUTO_PICKUP*}`, `ActionCommand::{SetTime, AdvanceTimeHours, WarpCoords, WarpBlock, ItemGib, UnlockMap, UnlockGrace, ApplySpEffect, RemoveSpEffect, ResetEventFlags, RollbackAll}`, `TelemetrySnapshot` (incl. `session_id`), `FeatureCapability`, `HookRequest`, `HookResponse`.
+- `er-protocol`: `FeatureId(u16)`, `FeatureValue::{Bool, Int, Float}`, `BlockWarpTarget`, `validate_item_gib`, `pickup_mask`, `ids::{GOD_MODE..SPIRIT_ASH_BLESSING, PARRY_ASSIST, FULL_FRAME_PARRY, TARGET_HUD, AUTO_PICKUP*}`, `ActionCommand::{SetTime, AdvanceTimeHours, WarpCoords, WarpBlock, ItemGib, UnlockMap, UnlockGrace, ApplySpEffect, RemoveSpEffect, ResetEventFlags, RollbackAll}`, `TelemetrySnapshot` (incl. `session_id`), `TargetSnapshot`, `FeatureCapability`, `HookRequest` (incl. `GetTargetSnapshot`), `HookResponse` (incl. `Target`).
 - `er-trainer-core`: `SaveGuard` (`RollingFileSaveAdapter` / `NoopSaveAdapter` / future `GraceVaultSaveAdapter`), `TrainerTransport` (`NamedPipeTransport`), `FeatureRegistry` (5 categories, hotkeys, Mini Mode), `TrainerService<T, S>` (incl. `capabilities()`).
 - `er-modmgr` (reserved): `ModKind`, `ApplyMode::{HotReloadOnSave, RestartGameRequired}`, `ModProfileStore`.
 - `er-catalog` (reserved): `CatalogDomain::{Enemies, Items, Graces, Bosses, SpEffects}`, `CatalogIndex`.
