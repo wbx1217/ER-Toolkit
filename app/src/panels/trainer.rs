@@ -285,6 +285,11 @@ pub fn render(
     }
     if show_hud_row {
         let hud_on = view.hud_enabled;
+        let hud_title = view
+            .registry
+            .get(ids::TARGET_HUD)
+            .map(|s| s.title)
+            .unwrap_or("敌情面板");
         let cb_toggle_hud = on_action.clone();
         let cb_cfg_hud = on_action.clone();
         let bottom = show_dmg_out || show_dmg_in;
@@ -330,7 +335,7 @@ pub fn render(
                                     FontWeight::NORMAL
                                 })
                                 .text_color(p.text)
-                                .child("敌情面板"),
+                                .child(hud_title),
                         ),
                 )
                 .child(

@@ -40,39 +40,40 @@ icon_assets!(
     ]
 );
 
+const HUD_ASSETS: &[(&str, &[u8])] = &[
+    ("hud/std.png", include_bytes!("../assets/hud/std.png")),
+    ("hud/slash.png", include_bytes!("../assets/hud/slash.png")),
+    ("hud/strike.png", include_bytes!("../assets/hud/strike.png")),
+    ("hud/pierce.png", include_bytes!("../assets/hud/pierce.png")),
+    ("hud/magic.png", include_bytes!("../assets/hud/magic.png")),
+    ("hud/fire.png", include_bytes!("../assets/hud/fire.png")),
+    ("hud/lightning.png", include_bytes!("../assets/hud/lightning.png")),
+    ("hud/holy.png", include_bytes!("../assets/hud/holy.png")),
+    ("hud/poison.png", include_bytes!("../assets/hud/poison.png")),
+    ("hud/rot.png", include_bytes!("../assets/hud/rot.png")),
+    ("hud/bleed.png", include_bytes!("../assets/hud/bleed.png")),
+    ("hud/blight.png", include_bytes!("../assets/hud/blight.png")),
+    ("hud/frost.png", include_bytes!("../assets/hud/frost.png")),
+    ("hud/sleep.png", include_bytes!("../assets/hud/sleep.png")),
+    ("hud/madness.png", include_bytes!("../assets/hud/madness.png")),
+    ("hud/buddy_waku.png", include_bytes!("../assets/hud/buddy_waku.png")),
+    ("hud/cond_waku.png", include_bytes!("../assets/hud/cond_waku.png")),
+    ("hud/bar_edge.png", include_bytes!("../assets/hud/bar_edge.png")),
+    ("hud/bar_red.png", include_bytes!("../assets/hud/bar_red.png")),
+    ("hud/bar_blue.png", include_bytes!("../assets/hud/bar_blue.png")),
+    ("hud/bar_green.png", include_bytes!("../assets/hud/bar_green.png")),
+    ("hud/bar_yellow.png", include_bytes!("../assets/hud/bar_yellow.png")),
+    ("hud/bar_poison.png", include_bytes!("../assets/hud/bar_poison.png")),
+    ("hud/bar_rot.png", include_bytes!("../assets/hud/bar_rot.png")),
+    ("hud/bar_bleed.png", include_bytes!("../assets/hud/bar_bleed.png")),
+    ("hud/bar_blight.png", include_bytes!("../assets/hud/bar_blight.png")),
+    ("hud/bar_frost.png", include_bytes!("../assets/hud/bar_frost.png")),
+    ("hud/bar_sleep.png", include_bytes!("../assets/hud/bar_sleep.png")),
+    ("hud/bar_madness.png", include_bytes!("../assets/hud/bar_madness.png")),
+];
+
 fn hud_asset(path: &str) -> Option<&'static [u8]> {
-    Some(match path {
-        "hud/std.png" => include_bytes!("../assets/hud/std.png"),
-        "hud/slash.png" => include_bytes!("../assets/hud/slash.png"),
-        "hud/strike.png" => include_bytes!("../assets/hud/strike.png"),
-        "hud/pierce.png" => include_bytes!("../assets/hud/pierce.png"),
-        "hud/magic.png" => include_bytes!("../assets/hud/magic.png"),
-        "hud/fire.png" => include_bytes!("../assets/hud/fire.png"),
-        "hud/lightning.png" => include_bytes!("../assets/hud/lightning.png"),
-        "hud/holy.png" => include_bytes!("../assets/hud/holy.png"),
-        "hud/poison.png" => include_bytes!("../assets/hud/poison.png"),
-        "hud/rot.png" => include_bytes!("../assets/hud/rot.png"),
-        "hud/bleed.png" => include_bytes!("../assets/hud/bleed.png"),
-        "hud/blight.png" => include_bytes!("../assets/hud/blight.png"),
-        "hud/frost.png" => include_bytes!("../assets/hud/frost.png"),
-        "hud/sleep.png" => include_bytes!("../assets/hud/sleep.png"),
-        "hud/madness.png" => include_bytes!("../assets/hud/madness.png"),
-        "hud/buddy_waku.png" => include_bytes!("../assets/hud/buddy_waku.png"),
-        "hud/cond_waku.png" => include_bytes!("../assets/hud/cond_waku.png"),
-        "hud/bar_edge.png" => include_bytes!("../assets/hud/bar_edge.png"),
-        "hud/bar_red.png" => include_bytes!("../assets/hud/bar_red.png"),
-        "hud/bar_blue.png" => include_bytes!("../assets/hud/bar_blue.png"),
-        "hud/bar_green.png" => include_bytes!("../assets/hud/bar_green.png"),
-        "hud/bar_yellow.png" => include_bytes!("../assets/hud/bar_yellow.png"),
-        "hud/bar_poison.png" => include_bytes!("../assets/hud/bar_poison.png"),
-        "hud/bar_rot.png" => include_bytes!("../assets/hud/bar_rot.png"),
-        "hud/bar_bleed.png" => include_bytes!("../assets/hud/bar_bleed.png"),
-        "hud/bar_blight.png" => include_bytes!("../assets/hud/bar_blight.png"),
-        "hud/bar_frost.png" => include_bytes!("../assets/hud/bar_frost.png"),
-        "hud/bar_sleep.png" => include_bytes!("../assets/hud/bar_sleep.png"),
-        "hud/bar_madness.png" => include_bytes!("../assets/hud/bar_madness.png"),
-        _ => return None,
-    })
+    HUD_ASSETS.iter().find(|&&(p, _)| p == path).map(|&(_, b)| b)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -166,38 +167,7 @@ mod tests {
 
     #[test]
     fn all_hud_assets_load_valid_png() {
-        const HUD_PATHS: &[&str] = &[
-            "hud/std.png",
-            "hud/slash.png",
-            "hud/strike.png",
-            "hud/pierce.png",
-            "hud/magic.png",
-            "hud/fire.png",
-            "hud/lightning.png",
-            "hud/holy.png",
-            "hud/poison.png",
-            "hud/rot.png",
-            "hud/bleed.png",
-            "hud/blight.png",
-            "hud/frost.png",
-            "hud/sleep.png",
-            "hud/madness.png",
-            "hud/buddy_waku.png",
-            "hud/cond_waku.png",
-            "hud/bar_edge.png",
-            "hud/bar_red.png",
-            "hud/bar_blue.png",
-            "hud/bar_green.png",
-            "hud/bar_yellow.png",
-            "hud/bar_poison.png",
-            "hud/bar_rot.png",
-            "hud/bar_bleed.png",
-            "hud/bar_blight.png",
-            "hud/bar_frost.png",
-            "hud/bar_sleep.png",
-            "hud/bar_madness.png",
-        ];
-        for &path in HUD_PATHS {
+        for &(path, _) in HUD_ASSETS {
             let bytes = AppAssets
                 .load(path)
                 .unwrap_or_else(|e| panic!("failed to load {path}: {e}"))

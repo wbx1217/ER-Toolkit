@@ -225,52 +225,46 @@ impl Default for HudConfig {
     }
 }
 
+type HudFlagField = (&'static str, fn(&HudConfig) -> bool, fn(&mut HudConfig, bool));
+
+const HUD_FLAG_FIELDS: &[HudFlagField] = &[
+    ("hp", |c| c.show_hp, |c, v| c.show_hp = v),
+    ("fp", |c| c.show_fp, |c, v| c.show_fp = v),
+    ("stamina", |c| c.show_stamina, |c, v| c.show_stamina = v),
+    ("stagger", |c| c.show_stagger, |c, v| c.show_stagger = v),
+    ("stagger_timer", |c| c.show_stagger_timer, |c, v| c.show_stagger_timer = v),
+    ("dmg_grid", |c| c.show_dmg_grid, |c, v| c.show_dmg_grid = v),
+    ("dynamic_mults", |c| c.use_dynamic_mults, |c, v| c.use_dynamic_mults = v),
+    ("best_effects", |c| c.show_best_effects, |c, v| c.show_best_effects = v),
+    ("immune_effects", |c| c.show_immune_effects, |c, v| c.show_immune_effects = v),
+    ("effect_bars", |c| c.show_effect_bars, |c, v| c.show_effect_bars = v),
+    ("hide_blight_madness", |c| c.hide_blight_madness, |c, v| c.hide_blight_madness = v),
+    ("hide_bar_text", |c| c.hide_bar_text, |c, v| c.hide_bar_text = v),
+];
+
 impl HudConfig {
+    pub fn normalize_poll_hz(hz: u8) -> u8 {
+        match hz {
+            15 | 20 | 30 => hz,
+            _ => 20,
+        }
+    }
+
     fn flags_csv(&self) -> String {
-        let mut flags = Vec::new();
-        if self.show_hp { flags.push("hp"); }
-        if self.show_fp { flags.push("fp"); }
-        if self.show_stamina { flags.push("stamina"); }
-        if self.show_stagger { flags.push("stagger"); }
-        if self.show_stagger_timer { flags.push("stagger_timer"); }
-        if self.show_dmg_grid { flags.push("dmg_grid"); }
-        if self.use_dynamic_mults { flags.push("dynamic_mults"); }
-        if self.show_best_effects { flags.push("best_effects"); }
-        if self.show_immune_effects { flags.push("immune_effects"); }
-        if self.show_effect_bars { flags.push("effect_bars"); }
-        if self.hide_blight_madness { flags.push("hide_blight_madness"); }
-        if self.hide_bar_text { flags.push("hide_bar_text"); }
-        flags.join(",")
+        HUD_FLAG_FIELDS
+            .iter()
+            .filter_map(|&(name, get, _)| get(self).then_some(name))
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     fn apply_flags_csv(&mut self, csv: &str) {
-        self.show_hp = false;
-        self.show_fp = false;
-        self.show_stamina = false;
-        self.show_stagger = false;
-        self.show_stagger_timer = false;
-        self.show_dmg_grid = false;
-        self.use_dynamic_mults = false;
-        self.show_best_effects = false;
-        self.show_immune_effects = false;
-        self.show_effect_bars = false;
-        self.hide_blight_madness = false;
-        self.hide_bar_text = false;
+        for &(_, _, set) in HUD_FLAG_FIELDS {
+            set(self, false);
+        }
         for tok in csv.split(',').filter(|s| !s.is_empty()) {
-            match tok {
-                "hp" => self.show_hp = true,
-                "fp" => self.show_fp = true,
-                "stamina" => self.show_stamina = true,
-                "stagger" => self.show_stagger = true,
-                "stagger_timer" => self.show_stagger_timer = true,
-                "dmg_grid" => self.show_dmg_grid = true,
-                "dynamic_mults" => self.use_dynamic_mults = true,
-                "best_effects" => self.show_best_effects = true,
-                "immune_effects" => self.show_immune_effects = true,
-                "effect_bars" => self.show_effect_bars = true,
-                "hide_blight_madness" => self.hide_blight_madness = true,
-                "hide_bar_text" => self.hide_bar_text = true,
-                _ => {}
+            if let Some(&(_, _, set)) = HUD_FLAG_FIELDS.iter().find(|&&(name, _, _)| name == tok) {
+                set(self, true);
             }
         }
     }
@@ -423,10 +417,7 @@ impl AppConfig {
                 }
                 "hud_poll_hz" => {
                     if let Ok(hz) = v.parse::<u8>() {
-                        cfg.hud.poll_hz = match hz {
-                            15 | 20 | 30 => hz,
-                            _ => 20,
-                        };
+                        cfg.hud.poll_hz = HudConfig::normalize_poll_hz(hz);
                     }
                 }
                 "hud_flags" => cfg.hud.apply_flags_csv(v),
@@ -527,10 +518,7 @@ impl AppConfig {
         lines.push(format!("hud_scale\t{}", self.hud.scale.clamp(75, 140)));
         lines.push(format!(
             "hud_poll_hz\t{}",
-            match self.hud.poll_hz {
-                15 | 20 | 30 => self.hud.poll_hz,
-                _ => 20,
-            }
+            HudConfig::normalize_poll_hz(self.hud.poll_hz)
         ));
         lines.push(format!("hud_flags\t{}", self.hud.flags_csv()));
         lines.push(format!("hud_layout\t{}", self.hud.layout.to_kv_csv()));

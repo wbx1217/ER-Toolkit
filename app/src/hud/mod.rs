@@ -16,12 +16,17 @@ const BASE_PAD: f32 = 3.0;
 
 const BAR_TEXT_RGB: u32 = 0xdcd3be;
 const STAGGER_TIMER_RGB: u32 = 0xe0b960;
-const BAR_TEXT_SHADOW: u32 = 0x000000a8;
-const OUTLINE_SHADOW: u32 = 0x000000cc;
+const BAR_TEXT_SHADOW_BASE_ALPHA: u8 = 0xa8;
+const OUTLINE_SHADOW_BASE_ALPHA: u8 = 0xd0;
 
 fn with_alpha(rgb: u32, opacity_pct: f32) -> Rgba {
     let a = ((opacity_pct.clamp(30.0, 100.0) / 100.0) * 255.0).round() as u32;
     rgba((rgb << 8) | a)
+}
+
+fn scaled_black_alpha(base_alpha: u8, opacity_pct: f32) -> Rgba {
+    let a = ((base_alpha as f32) * (opacity_pct.clamp(30.0, 100.0) / 100.0)).round() as u32;
+    rgba(a)
 }
 
 fn shadow_text(
@@ -30,6 +35,7 @@ fn shadow_text(
     line_h: f32,
     weight: FontWeight,
     color: Rgba,
+    opacity_pct: f32,
 ) -> impl IntoElement {
     let s: SharedString = text.into();
     div()
@@ -43,7 +49,7 @@ fn shadow_text(
                 .absolute()
                 .left(px(1.0))
                 .top(px(1.0))
-                .text_color(rgba(BAR_TEXT_SHADOW))
+                .text_color(scaled_black_alpha(BAR_TEXT_SHADOW_BASE_ALPHA, opacity_pct))
                 .child(s.clone()),
         )
         .child(div().relative().text_color(color).child(s))
@@ -55,9 +61,10 @@ fn outline_text(
     line_h: f32,
     weight: FontWeight,
     color: Rgba,
+    opacity_pct: f32,
 ) -> impl IntoElement {
     let s: SharedString = text.into();
-    let shadow = rgba(OUTLINE_SHADOW);
+    let shadow = scaled_black_alpha(OUTLINE_SHADOW_BASE_ALPHA, opacity_pct);
     div()
         .relative()
         .flex_shrink_0()
@@ -208,7 +215,7 @@ pub fn rank_status_effects(snap: &TargetSnapshot, hide_blight_madness: bool) -> 
     }
 }
 
-/// Sample target spanning all 4 resistance color tiers, stagger recovery countdown,
+/// Sample target spanning all 3 resistance color tiers, stagger recovery countdown,
 /// best/immune status icons, and one active buildup bar for offline drag-positioning preview.
 pub fn sample_preview_target() -> TargetSnapshot {
     TargetSnapshot {
@@ -388,7 +395,7 @@ pub struct HudController {
     shared: SharedHudState,
     handle: Arc<Mutex<Option<WindowHandle<TargetHudView>>>>,
     opening: Arc<AtomicBool>,
-    open_gen: Arc<AtomicU64>,
+    wanted_open: Arc<AtomicBool>,
     hwnd: Arc<AtomicIsize>,
 }
 
@@ -398,7 +405,7 @@ impl HudController {
             shared: SharedHudState::new(initial_cfg),
             handle: Arc::new(Mutex::new(None)),
             opening: Arc::new(AtomicBool::new(false)),
-            open_gen: Arc::new(AtomicU64::new(0)),
+            wanted_open: Arc::new(AtomicBool::new(false)),
             hwnd: Arc::new(AtomicIsize::new(0)),
         }
     }
@@ -421,6 +428,7 @@ impl HudController {
     ) {
         self.shared.update(cfg.clone(), drag_mode);
         let want_window = cfg.enabled || drag_mode;
+        self.wanted_open.store(want_window, Ordering::Release);
         if !want_window {
             self.close(cx);
             return;
@@ -447,8 +455,7 @@ impl HudController {
         let hwnd_store = Arc::clone(&self.hwnd);
         let handle_slot = Arc::clone(&self.handle);
         let opening_ref = Arc::clone(&self.opening);
-        let gen_ref = Arc::clone(&self.open_gen);
-        let my_gen = gen_ref.fetch_add(1, Ordering::AcqRel) + 1;
+        let wanted_ref = Arc::clone(&self.wanted_open);
         opening_ref.store(true, Ordering::Release);
 
         let options = WindowOptions {
@@ -477,7 +484,7 @@ impl HudController {
             let res = task.await;
             opening_ref.store(false, Ordering::Release);
             if let Ok(handle) = res {
-                if gen_ref.load(Ordering::Acquire) == my_gen {
+                if wanted_ref.load(Ordering::Acquire) {
                     if let Ok(mut g) = handle_slot.lock() {
                         *g = Some(handle);
                     }
@@ -495,7 +502,7 @@ impl HudController {
     }
 
     pub fn close(&mut self, cx: &mut App) {
-        self.open_gen.fetch_add(1, Ordering::AcqRel);
+        self.wanted_open.store(false, Ordering::Release);
         let existing = self.handle.lock().ok().and_then(|mut g| g.take());
         if let Some(handle) = existing {
             let _ = handle.update(cx, |_, window, _| {
@@ -572,7 +579,7 @@ impl TargetHudView {
 
     fn next_poll_interval(&self) -> Duration {
         if self.drag_mode || self.target.is_some() {
-            match self.cfg.poll_hz {
+            match HudConfig::normalize_poll_hz(self.cfg.poll_hz) {
                 15 => Duration::from_millis(67),
                 30 => Duration::from_millis(33),
                 _ => Duration::from_millis(50),
@@ -784,6 +791,7 @@ impl TargetHudView {
                             label_sz + 1.0,
                             FontWeight::NORMAL,
                             with_alpha(BAR_TEXT_RGB, l.text_opacity),
+                            l.text_opacity,
                         ))
                         .when_some(right_label, |row, txt| {
                             row.child(div().absolute().right(px(9.0 * s)).child(shadow_text(
@@ -792,6 +800,7 @@ impl TargetHudView {
                                 timer_sz + 1.0,
                                 FontWeight::NORMAL,
                                 with_alpha(STAGGER_TIMER_RGB, l.text_opacity),
+                                l.text_opacity,
                             )))
                         }),
                 )
@@ -837,6 +846,7 @@ impl TargetHudView {
                                     num_sz,
                                     FontWeight::SEMIBOLD,
                                     tier.color(l.text_opacity),
+                                    l.text_opacity,
                                 )),
                         ),
                 );
@@ -966,6 +976,7 @@ impl TargetHudView {
                             label_sz + 1.0,
                             FontWeight::NORMAL,
                             with_alpha(BAR_TEXT_RGB, l.text_opacity),
+                            l.text_opacity,
                         )),
                 )
             })
@@ -1323,5 +1334,14 @@ mod tests {
         };
         let empty = compute_hud_window_size(&snap, &empty_cfg, false);
         assert!(empty.1 >= 32.0);
+    }
+
+    #[test]
+    fn scaled_shadow_alpha_tracks_text_opacity() {
+        let a100 = super::scaled_black_alpha(super::BAR_TEXT_SHADOW_BASE_ALPHA, 100.0).a;
+        let a65 = super::scaled_black_alpha(super::BAR_TEXT_SHADOW_BASE_ALPHA, 65.0).a;
+        let a30 = super::scaled_black_alpha(super::BAR_TEXT_SHADOW_BASE_ALPHA, 30.0).a;
+        assert!(a30 < a65 && a65 < a100);
+        assert!(a65 <= 0.65);
     }
 }

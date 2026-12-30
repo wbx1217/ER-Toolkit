@@ -193,7 +193,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
 
         let _ = dispatcher.dispatch(
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
-            None,
+            Some(Duration::from_secs(3)),
             false,
         );
         log_line("rollback complete; awaiting next client");

@@ -42,6 +42,7 @@ unsafe extern "system" {
     fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
     fn InvalidateRect(hwnd: isize, lp_rect: *const Rect, b_erase: i32) -> i32;
     fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+    fn MonitorFromPoint(pt: u64, dw_flags: u32) -> isize;
     fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfo) -> i32;
     fn SetWindowPos(
         hwnd: isize,
@@ -258,6 +259,25 @@ fn monitor_work_area(hwnd: isize) -> Option<Rect> {
     }
 }
 
+fn monitor_work_area_for_point(x: i32, y: i32) -> Option<Rect> {
+    let packed = (x as u32 as u64) | ((y as u32 as u64) << 32);
+    unsafe {
+        let hmon = MonitorFromPoint(packed, MONITOR_DEFAULTTONEAREST);
+        if hmon == 0 {
+            return None;
+        }
+        let mut mi = MonitorInfo {
+            cb_size: size_of::<MonitorInfo>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi) != 0 {
+            Some(mi.rc_work)
+        } else {
+            None
+        }
+    }
+}
+
 pub fn place_window_at(
     hwnd: isize,
     x: i32,
@@ -272,7 +292,9 @@ pub fn place_window_at(
     }
     ensure_not_iconic(hwnd);
     let (outer_w, outer_h) = outer_size_for_client(hwnd, logical_w, logical_h, scale);
-    let (cx, cy) = if let Some(work) = monitor_work_area(hwnd) {
+    let (cx, cy) = if let Some(work) =
+        monitor_work_area_for_point(x, y).or_else(|| monitor_work_area(hwnd))
+    {
         let max_x = (work.right - outer_w).max(work.left);
         let max_y = (work.bottom - outer_h).max(work.top);
         (x.clamp(work.left, max_x), y.clamp(work.top, max_y))
@@ -423,8 +445,7 @@ pub fn configure_hud_overlay(hwnd: isize, click_through: bool) {
 
         let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let base = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
-        // Candidate 1: WS_EX_LAYERED | WS_EX_TRANSPARENT WITH LWA_ALPHA = 255 so the
-        // layered window stays visible while DirectComposition preserves per-pixel alpha.
+        // LWA_ALPHA = 255 keeps layered click-through visible while DirectComposition preserves per-pixel alpha.
         let target = if click_through {
             cur | base | WS_EX_LAYERED | WS_EX_TRANSPARENT
         } else {

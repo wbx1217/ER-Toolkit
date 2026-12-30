@@ -211,15 +211,20 @@ pub enum UiCommand {
 }
 
 #[derive(Clone)]
+struct HudPollControl {
+    target_version: Arc<AtomicU64>,
+    active: Arc<AtomicBool>,
+    poll_ms: Arc<AtomicU64>,
+}
+
+#[derive(Clone)]
 pub struct TrainerClient {
     state: Arc<Mutex<SharedState>>,
     version: Arc<AtomicU64>,
-    target_version: Arc<AtomicU64>,
     names_version: Arc<AtomicU64>,
     boss_tab_active: Arc<AtomicBool>,
     item_tab_enabled: Arc<AtomicBool>,
-    hud_active: Arc<AtomicBool>,
-    hud_poll_ms: Arc<AtomicU64>,
+    hud: HudPollControl,
     tx: mpsc::Sender<UiCommand>,
 }
 
@@ -234,49 +239,37 @@ impl TrainerClient {
             localized_names: initial_names,
         }));
         let version = Arc::new(AtomicU64::new(0));
-        let target_version = Arc::new(AtomicU64::new(0));
         let names_version = Arc::new(AtomicU64::new(initial_names_ver));
         let boss_tab_active = Arc::new(AtomicBool::new(false));
         let item_tab_enabled = Arc::new(AtomicBool::new(true));
-        let hud_active = Arc::new(AtomicBool::new(false));
-        let hud_poll_ms = Arc::new(AtomicU64::new(50));
+        let hud = HudPollControl {
+            target_version: Arc::new(AtomicU64::new(0)),
+            active: Arc::new(AtomicBool::new(false)),
+            poll_ms: Arc::new(AtomicU64::new(50)),
+        };
         let (tx, rx) = mpsc::channel();
 
-        let worker_state = Arc::clone(&state);
-        let worker_ver = Arc::clone(&version);
-        let worker_target_ver = Arc::clone(&target_version);
-        let worker_names_ver = Arc::clone(&names_version);
-        let worker_boss_active = Arc::clone(&boss_tab_active);
-        let worker_item_enabled = Arc::clone(&item_tab_enabled);
-        let worker_hud_active = Arc::clone(&hud_active);
-        let worker_hud_poll_ms = Arc::clone(&hud_poll_ms);
+        let worker_ctx = WorkerContext {
+            state: Arc::clone(&state),
+            version: Arc::clone(&version),
+            names_version: Arc::clone(&names_version),
+            boss_tab_active: Arc::clone(&boss_tab_active),
+            item_tab_enabled: Arc::clone(&item_tab_enabled),
+            hud: hud.clone(),
+            catalogs,
+        };
 
         let _ = std::thread::Builder::new()
             .name("er-trainer-ipc".into())
-            .spawn(move || {
-                worker_loop(
-                    worker_state,
-                    worker_ver,
-                    worker_target_ver,
-                    worker_names_ver,
-                    worker_boss_active,
-                    worker_item_enabled,
-                    worker_hud_active,
-                    worker_hud_poll_ms,
-                    catalogs,
-                    rx,
-                )
-            });
+            .spawn(move || worker_loop(worker_ctx, rx));
 
         Self {
             state,
             version,
-            target_version,
             names_version,
             boss_tab_active,
             item_tab_enabled,
-            hud_active,
-            hud_poll_ms,
+            hud,
             tx,
         }
     }
@@ -286,7 +279,7 @@ impl TrainerClient {
     }
 
     pub fn target_version(&self) -> u64 {
-        self.target_version.load(Ordering::Acquire)
+        self.hud.target_version.load(Ordering::Acquire)
     }
 
     pub fn target_snapshot(&self) -> Option<TargetSnapshot> {
@@ -294,22 +287,22 @@ impl TrainerClient {
     }
 
     pub fn set_hud_active(&self, active: bool) {
-        self.hud_active.store(active, Ordering::Release);
+        self.hud.active.store(active, Ordering::Release);
         if !active
             && let Ok(mut g) = self.state.lock()
             && g.target.take().is_some()
         {
-            self.target_version.fetch_add(1, Ordering::Release);
+            self.hud.target_version.fetch_add(1, Ordering::Release);
         }
     }
 
     pub fn set_hud_poll_hz(&self, hz: u8) {
-        let ms = match hz {
+        let ms = match crate::config::HudConfig::normalize_poll_hz(hz) {
             15 => 67,
             30 => 33,
             _ => 50,
         };
-        self.hud_poll_ms.store(ms, Ordering::Release);
+        self.hud.poll_ms.store(ms, Ordering::Release);
     }
 
     pub fn names_version(&self) -> u64 {
@@ -637,9 +630,6 @@ impl TrainerClient {
     }
 
     pub fn shutdown_and_rollback(&self, timeout: Duration) {
-        if !self.snapshot().connected {
-            return;
-        }
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         if self.tx.send(UiCommand::Shutdown(done_tx)).is_ok() {
             let _ = done_rx.recv_timeout(timeout);
@@ -702,19 +692,40 @@ fn clear_target_locked(g: &mut SharedState, target_version: &AtomicU64) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn worker_loop(
+fn reset_disconnected_locked(g: &mut SharedState, target_version: &AtomicU64) -> bool {
+    let changed = g.snap.connected
+        || !g.snap.defeated_flags.is_empty()
+        || !g.snap.capabilities.is_empty()
+        || g.snap.telemetry != TelemetrySnapshot::default();
+    g.snap.connected = false;
+    g.snap.telemetry = TelemetrySnapshot::default();
+    g.snap.defeated_flags.clear();
+    g.snap.capabilities.clear();
+    clear_target_locked(g, target_version);
+    g.pending.clear_all();
+    changed
+}
+
+struct WorkerContext {
     state: Arc<Mutex<SharedState>>,
     version: Arc<AtomicU64>,
-    target_version: Arc<AtomicU64>,
     names_version: Arc<AtomicU64>,
     boss_tab_active: Arc<AtomicBool>,
     item_tab_enabled: Arc<AtomicBool>,
-    hud_active: Arc<AtomicBool>,
-    hud_poll_ms: Arc<AtomicU64>,
+    hud: HudPollControl,
     catalogs: Arc<SharedCatalogs>,
-    rx: mpsc::Receiver<UiCommand>,
-) {
+}
+
+fn worker_loop(ctx: WorkerContext, rx: mpsc::Receiver<UiCommand>) {
+    let WorkerContext {
+        state,
+        version,
+        names_version,
+        boss_tab_active,
+        item_tab_enabled,
+        hud,
+        catalogs,
+    } = ctx;
     let service = TrainerService::new(NamedPipeTransport::new(), LazySaveGuard::new());
     let mut boss_flags: Option<Vec<u32>> = None;
     let mut all_item_ids: Option<Vec<u32>> = None;
@@ -725,16 +736,7 @@ fn worker_loop(
     loop {
         if !service.transport().try_connect() {
             update_shared(&state, &version, |g| {
-                let mut changed = g.snap.connected
-                    || !g.snap.defeated_flags.is_empty()
-                    || !g.snap.capabilities.is_empty()
-                    || g.snap.telemetry != TelemetrySnapshot::default();
-                g.snap.connected = false;
-                g.snap.telemetry = TelemetrySnapshot::default();
-                g.snap.defeated_flags.clear();
-                g.snap.capabilities.clear();
-                clear_target_locked(g, &target_version);
-                g.pending.clear_all();
+                let mut changed = reset_disconnected_locked(g, &hud.target_version);
                 if g.toast_until.is_some_and(|u| Instant::now() >= u) {
                     g.toast_until = None;
                     g.snap.toast = None;
@@ -761,6 +763,7 @@ fn worker_loop(
         let mut last_session_id: u64 = 0;
         let mut prev_in_world = false;
         let mut caps_fetched_in_world = false;
+        let mut had_target = false;
 
         loop {
             while let Some(cmd) = pending_cmd.take().or_else(|| rx.try_recv().ok()) {
@@ -787,12 +790,7 @@ fn worker_loop(
                             update_shared(&state, &version, |g| {
                                 g.snap.last_notice = Some(msg);
                                 if disconnected {
-                                    g.pending.clear_all();
-                                    g.snap.connected = false;
-                                    g.snap.telemetry = TelemetrySnapshot::default();
-                                    g.snap.defeated_flags.clear();
-                                    g.snap.capabilities.clear();
-                                    clear_target_locked(g, &target_version);
+                                    reset_disconnected_locked(g, &hud.target_version);
                                 } else {
                                     g.pending.clear_up_to(seq);
                                 }
@@ -827,12 +825,7 @@ fn worker_loop(
                             update_shared(&state, &version, |g| {
                                 g.snap.last_notice = Some(msg);
                                 if disconnected {
-                                    g.pending.clear_all();
-                                    g.snap.connected = false;
-                                    g.snap.telemetry = TelemetrySnapshot::default();
-                                    g.snap.defeated_flags.clear();
-                                    g.snap.capabilities.clear();
-                                    clear_target_locked(g, &target_version);
+                                    reset_disconnected_locked(g, &hud.target_version);
                                 } else {
                                     g.pending.clear_up_to(seq);
                                 }
@@ -891,7 +884,7 @@ fn worker_loop(
                                     g.snap.defeated_flags.clear();
                                     changed = true;
                                 }
-                                clear_target_locked(g, &target_version);
+                                clear_target_locked(g, &hud.target_version);
                             }
                             g.pending.apply_to(&mut snap);
                             if g.snap.telemetry != snap {
@@ -1006,52 +999,36 @@ fn worker_loop(
                     Err(_) => {
                         service.transport().disconnect();
                         update_shared(&state, &version, |g| {
-                            let changed = g.snap.connected
-                                || !g.snap.defeated_flags.is_empty()
-                                || !g.snap.capabilities.is_empty()
-                                || g.snap.telemetry != TelemetrySnapshot::default();
-                            g.snap.connected = false;
-                            g.snap.telemetry = TelemetrySnapshot::default();
-                            g.snap.defeated_flags.clear();
-                            g.snap.capabilities.clear();
-                            clear_target_locked(g, &target_version);
-                            g.pending.clear_all();
-                            changed
+                            reset_disconnected_locked(g, &hud.target_version)
                         });
                         break;
                     }
                 }
             }
 
-            let wait_dur = if prev_in_world && hud_active.load(Ordering::Acquire) {
-                let poll_dur =
-                    Duration::from_millis(hud_poll_ms.load(Ordering::Acquire).clamp(33, 100));
+            let wait_dur = if prev_in_world && hud.active.load(Ordering::Acquire) {
+                let poll_dur = if had_target {
+                    Duration::from_millis(hud.poll_ms.load(Ordering::Acquire).clamp(33, 100))
+                } else {
+                    Duration::from_millis(180)
+                };
                 if last_target_poll.elapsed() >= poll_dur {
                     last_target_poll = Instant::now();
                     match service.transport().send(HookRequest::GetTargetSnapshot) {
                         Ok(HookResponse::Target(next_target)) => {
+                            had_target = next_target.is_some();
                             if let Ok(mut g) = state.lock()
                                 && g.target != next_target
                             {
                                 g.target = next_target;
-                                target_version.fetch_add(1, Ordering::Release);
+                                hud.target_version.fetch_add(1, Ordering::Release);
                             }
                         }
                         Ok(_) => {}
                         Err(_) => {
                             service.transport().disconnect();
                             update_shared(&state, &version, |g| {
-                                let changed = g.snap.connected
-                                    || !g.snap.defeated_flags.is_empty()
-                                    || !g.snap.capabilities.is_empty()
-                                    || g.snap.telemetry != TelemetrySnapshot::default();
-                                g.snap.connected = false;
-                                g.snap.telemetry = TelemetrySnapshot::default();
-                                g.snap.defeated_flags.clear();
-                                g.snap.capabilities.clear();
-                                clear_target_locked(g, &target_version);
-                                g.pending.clear_all();
-                                changed
+                                reset_disconnected_locked(g, &hud.target_version)
                             });
                             break;
                         }
@@ -1062,8 +1039,9 @@ fn worker_loop(
                 let tgt_rem = poll_dur.saturating_sub(last_target_poll.elapsed());
                 tel_rem.min(tgt_rem).max(Duration::from_millis(5))
             } else {
+                had_target = false;
                 if let Ok(mut g) = state.lock() {
-                    clear_target_locked(&mut g, &target_version);
+                    clear_target_locked(&mut g, &hud.target_version);
                 }
                 Duration::from_millis(250)
                     .saturating_sub(last_telemetry_poll.elapsed())

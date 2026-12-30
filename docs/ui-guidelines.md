@@ -33,13 +33,13 @@ Geometry: `radius = 5px`, `radius_lg = 8px`, `window_radius = 6px`, flat surface
 
 - **No Top Vitals Strip:** `生命 / 专注 / 精力 / Lv / 卢恩` are removed from both UI and telemetry snapshots.
 - **Full-Page Independent 2-Column Flow (`实时修改`):** Cards stack tightly (`10px` gap) inside two independent columns with zero cross-column row stretching (single-column stack below `680px`):
-  - **Left:** `核心战斗` (10 toggles, `A1~A0` / `Alt+1~0`, `A9` reserved for `潜行模式`) → `战斗进阶` (AI / Parry / Multipliers) → `自动拾取` (standalone card, header master switch, soft-dimmed body stays pre-configurable).
-  - **Right:** `角色与庇佑` (manual Rune input slot + `+10万`/`+100万` relative `AddRunes` + `死亡不掉卢恩` + reserved `大卢恩常驻` + Patch 1.12.2+ 2-line Blessing tooltips) → `照明与附魔` → `时间与移速` → `地图与传送` (3 coordinate slots + 2.5s 2-step permanent unlock guard).
+  - **Left:** `核心战斗` (10 toggles, `A1~A0` / `Alt+1~0`, incl. `潜行模式`) → `战斗进阶` (AI / Parry / `敌情面板` + `⚙` settings & live layout tuner / Multipliers) → `自动拾取` (standalone card, header master switch, soft-dimmed body stays pre-configurable).
+  - **Right:** `角色与庇佑` (manual Rune input slot + `+10万`/`+100万` relative `AddRunes` + `死亡不掉卢恩` + `大卢恩常驻` + Patch 1.12.2+ 2-line Blessing tooltips) → `照明与附魔` → `时间与移速` → `地图与传送` (3 coordinate slots + 2.5s 2-step permanent unlock guard).
 - **Global Reset Hotkey:** `Alt+Backspace` (Fn: `F11`, Numpad: `Num.`). `Alt+M` toggles window visibility.
 - **Night-Only Boss Badge:** Render `IconName::Moon` inside a twilight-indigo `night_badge_soft` pill beside night-only Boss names with tooltip `仅夜晚出现 · 复活时将自动切至夜晚`.
 - **Borderless 3-Col Customizable Mini Mode:**
   - `WS_POPUP` frameless `HWND_TOPMOST` window (`306px` wide, dynamic height `24 + max(1, ceil(N/3))*24 + bars + 2`), 1px `border` outer hairline, rounded corners, strictly mirrors the main window's active Dark/Light theme.
-  - Top `24px` drag bar: status dot + opacity menu (`40%..100%`, default `90%`) + `⚙` configurator + pin + expand.
+  - Top `24px` drag bar: status dot + opacity menu (`40%..100%`, default `90%`) + `⚙` configurator + move handle (`IconName::Move`, Win32 drag) + pin + expand.
   - 3-col chip matrix (`24px` row height): 6px dot + ≤4-char `mini_label`; active chips use `active_cell_bg` ONLY (zero border).
   - Persisted via `mini_toggles` and `mini_bars` (`speed,damage,slots`) in `config.tsv`; editable via Mini `⚙` or `设置…` with presets (`精简 6`, `推荐 12`, `全功能 15`).
 - **Zero-Missing Icons:** Serve non-default Lucide SVGs through `app/src/assets.rs` (`AppAssets`), verified by unit test.

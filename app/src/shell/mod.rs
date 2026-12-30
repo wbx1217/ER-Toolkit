@@ -32,6 +32,25 @@ use crate::win32;
 
 const FULL_SIZE: (f32, f32) = (1040.0, 680.0);
 
+fn is_valid_screen_pos((x, y): (i32, i32)) -> bool {
+    x > -10000 && y > -10000
+}
+
+fn make_hud_on_lock(weak: WeakEntity<AppShell>) -> crate::hud::OnLockFn {
+    std::rc::Rc::new(move |rel: Option<(f32, f32)>, cx: &mut App| {
+        let _ = weak.update(cx, |shell, cx| {
+            if let Some(pos) = rel {
+                shell.hud_cfg.pos_rel = Some(pos);
+            }
+            shell.hud_drag_mode = false;
+            shell.sync_hud(cx);
+            shell.persist_config();
+            shell.client.show_toast("已锁定敌情面板位置");
+            cx.notify();
+        });
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModuleId {
     Trainer,
@@ -154,21 +173,7 @@ impl AppShell {
         client.set_hud_poll_hz(hud_cfg.poll_hz);
         client.set_hud_active(hud_cfg.enabled);
         let mut hud = HudController::new(hud_cfg.clone());
-        let on_lock_init = {
-            let weak = cx.entity().downgrade();
-            std::rc::Rc::new(move |rel: Option<(f32, f32)>, cx: &mut App| {
-                let _ = weak.update(cx, |shell, cx| {
-                    if let Some(pos) = rel {
-                        shell.hud_cfg.pos_rel = Some(pos);
-                    }
-                    shell.hud_drag_mode = false;
-                    shell.sync_hud(cx);
-                    shell.persist_config();
-                    shell.client.show_toast("已锁定敌情面板位置");
-                    cx.notify();
-                });
-            })
-        };
+        let on_lock_init = make_hud_on_lock(cx.entity().downgrade());
         if hud_cfg.enabled {
             hud.sync(
                 &hud_cfg,
@@ -231,22 +236,45 @@ impl AppShell {
         for (idx, spec) in HUD_LAYOUT_FIELDS.iter().enumerate() {
             let init_val = HudLayout::format_val((spec.get)(&hud_cfg.layout));
             let inp = cx.new(|cx| InputState::new(window, cx).default_value(init_val));
-            let sub = cx.subscribe(&inp, move |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let raw = state.read(cx).value();
-                    if let Ok(num) = raw.trim().parse::<f32>()
-                        && num.is_finite()
-                    {
-                        let spec = &HUD_LAYOUT_FIELDS[idx];
-                        let clamped = num.clamp(spec.min, spec.max);
+            let sub = cx.subscribe_in(&inp, window, move |this, state, event: &InputEvent, window, cx| {
+                let spec = &HUD_LAYOUT_FIELDS[idx];
+                match event {
+                    // Only apply live while typing when already in range so e.g. typing "320"
+                    // does not clamp "3" and "32" down to min mid-keystroke.
+                    InputEvent::Change => {
+                        let raw = state.read(cx).value();
+                        if let Ok(num) = raw.trim().parse::<f32>()
+                            && num.is_finite()
+                            && (spec.min..=spec.max).contains(&num)
+                        {
+                            let cur = (spec.get)(&this.hud_cfg.layout);
+                            if (cur - num).abs() > 0.001 {
+                                (spec.set)(&mut this.hud_cfg.layout, num);
+                                this.sync_hud(cx);
+                                this.persist_config();
+                                cx.notify();
+                            }
+                        }
+                    }
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                        let raw = state.read(cx).value();
                         let cur = (spec.get)(&this.hud_cfg.layout);
-                        if (cur - clamped).abs() > 0.001 {
-                            (spec.set)(&mut this.hud_cfg.layout, clamped);
+                        let final_val = match raw.trim().parse::<f32>() {
+                            Ok(num) if num.is_finite() => num.clamp(spec.min, spec.max),
+                            _ => cur,
+                        };
+                        if (cur - final_val).abs() > 0.001 {
+                            (spec.set)(&mut this.hud_cfg.layout, final_val);
                             this.sync_hud(cx);
                             this.persist_config();
                             cx.notify();
                         }
+                        let formatted = HudLayout::format_val(final_val);
+                        if raw.trim() != formatted {
+                            state.update(cx, |s, cx| s.set_value(formatted, window, cx));
+                        }
                     }
+                    InputEvent::Focus => {}
                 }
             });
             hud_layout_inputs.push(inp);
@@ -356,12 +384,11 @@ impl AppShell {
                                 .is_some_and(|t| t.elapsed() >= Duration::from_millis(350))
                         {
                             let hwnd = shell.ensure_hwnd();
-                            if let Some((x, y)) = win32::get_window_screen_pos(hwnd)
-                                && x > -10000
-                                && y > -10000
-                                && shell.mini_saved_pos != Some((x, y))
+                            if let Some(pos) = win32::get_window_screen_pos(hwnd)
+                                && is_valid_screen_pos(pos)
+                                && shell.mini_saved_pos != Some(pos)
                             {
-                                shell.mini_saved_pos = Some((x, y));
+                                shell.mini_saved_pos = Some(pos);
                                 shell.persist_config();
                             }
                         }
@@ -522,19 +549,7 @@ impl AppShell {
         self.trainer_view.hud_enabled = self.hud_cfg.enabled;
         self.client.set_hud_poll_hz(self.hud_cfg.poll_hz);
         self.client.set_hud_active(self.hud_cfg.enabled);
-        let weak = cx.entity().downgrade();
-        let on_lock = std::rc::Rc::new(move |rel: Option<(f32, f32)>, cx: &mut App| {
-            let _ = weak.update(cx, |shell, cx| {
-                if let Some(pos) = rel {
-                    shell.hud_cfg.pos_rel = Some(pos);
-                }
-                shell.hud_drag_mode = false;
-                shell.sync_hud(cx);
-                shell.persist_config();
-                shell.client.show_toast("已锁定敌情面板位置");
-                cx.notify();
-            });
-        });
+        let on_lock = make_hud_on_lock(cx.entity().downgrade());
         self.hud.sync(
             &self.hud_cfg,
             self.hud_drag_mode,
@@ -545,13 +560,17 @@ impl AppShell {
         );
     }
 
+    fn finish_hud_drag_mode(&mut self) {
+        if let Some(pos) = self.hud.capture_drag_rel_pos() {
+            self.hud_cfg.pos_rel = Some(pos);
+        }
+        self.hud_drag_mode = false;
+    }
+
     pub(super) fn toggle_hud(&mut self, cx: &mut Context<Self>) {
         self.hud_cfg.enabled = !self.hud_cfg.enabled;
         if !self.hud_cfg.enabled && self.hud_drag_mode {
-            if let Some(pos) = self.hud.capture_drag_rel_pos() {
-                self.hud_cfg.pos_rel = Some(pos);
-            }
-            self.hud_drag_mode = false;
+            self.finish_hud_drag_mode();
         }
         self.sync_hud(cx);
         self.persist_config();
@@ -565,10 +584,7 @@ impl AppShell {
 
     pub(super) fn set_hud_drag_mode(&mut self, drag: bool, cx: &mut Context<Self>) {
         if self.hud_drag_mode && !drag {
-            if let Some(pos) = self.hud.capture_drag_rel_pos() {
-                self.hud_cfg.pos_rel = Some(pos);
-            }
-            self.hud_drag_mode = false;
+            self.finish_hud_drag_mode();
             self.sync_hud(cx);
             self.persist_config();
             self.client.show_toast("已锁定敌情面板位置");
@@ -717,10 +733,7 @@ impl AppShell {
         self.show_hud_cfg_modal = false;
         self.pending_night_boss = None;
         if self.hud_drag_mode {
-            if let Some(pos) = self.hud.capture_drag_rel_pos() {
-                self.hud_cfg.pos_rel = Some(pos);
-            }
-            self.hud_drag_mode = false;
+            self.finish_hud_drag_mode();
             self.sync_hud(cx);
             self.persist_config();
         }
@@ -731,12 +744,11 @@ impl AppShell {
             self.mini_entered_at = Some(Instant::now());
         } else {
             self.mini_entered_at = None;
-            if let Some((x, y)) = win32::get_window_screen_pos(hwnd)
-                && x > -10000
-                && y > -10000
-                && self.mini_saved_pos != Some((x, y))
+            if let Some(pos) = win32::get_window_screen_pos(hwnd)
+                && is_valid_screen_pos(pos)
+                && self.mini_saved_pos != Some(pos)
             {
-                self.mini_saved_pos = Some((x, y));
+                self.mini_saved_pos = Some(pos);
                 self.persist_config();
             }
         }

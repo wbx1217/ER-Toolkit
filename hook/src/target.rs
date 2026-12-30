@@ -45,6 +45,11 @@ pub(crate) fn compute_status_immunity(
     immune
 }
 
+const _: () = {
+    assert!(core::mem::offset_of!(ChrInsModuleContainer, time_act) == 0x18);
+    assert!(core::mem::offset_of!(ChrInsModuleContainer, behavior) == 0x28);
+};
+
 fn read_resist_module(modules: &ChrInsModuleContainer) -> ([i32; 7], [i32; 7]) {
     let modules_base = modules as *const ChrInsModuleContainer as *const u8;
     let resist_ptr = unsafe { *(modules_base.add(0x20) as *const usize) };
@@ -119,7 +124,7 @@ pub fn sample_locked_target() -> Option<TargetSnapshot> {
         None => ([1.0; 8], [0; 7]),
     };
 
-    // Experiment B: fold active SpEffect damage_cut_rate modifiers over NPC_PARAM_ST base.
+    // Fold active SpEffect damage_cut_rate modifiers over NPC_PARAM_ST base.
     let speffect_mods = target
         .special_effect
         .entries()
