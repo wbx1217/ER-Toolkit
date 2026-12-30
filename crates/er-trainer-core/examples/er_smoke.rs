@@ -114,7 +114,9 @@ fn main() -> ExitCode {
         ids::INF_GOODS,
         ids::DISABLE_ENEMY_AI,
         ids::IMMUNE_STATUS,
+        ids::STEALTH_MODE,
         ids::NO_RUNE_LOSS,
+        ids::INFINITE_GREAT_RUNE,
         ids::FREEZE_TIME,
         ids::SHOW_ALL_MAPS,
         ids::SHOW_ALL_GRACES,
@@ -163,9 +165,28 @@ fn main() -> ExitCode {
         }
         other => return fail("localized_names", &format!("unexpected: {other:?}")),
     }
+    let is_mock = std::env::args().any(|a| a == "--mock");
+    match service.transport().send(HookRequest::GetTargetSnapshot) {
+        Ok(HookResponse::Target(Some(t))) => {
+            if t.max_hp <= 0 || !t.damage_mults.iter().all(|v| v.is_finite()) {
+                return fail("target_snapshot", &format!("invalid target data: {t:?}"));
+            }
+            pass(
+                "target_snapshot",
+                &format!(
+                    "hp={}/{} stagger={:.1}/{:.1} mults={:?}",
+                    t.hp, t.max_hp, t.stagger, t.max_stagger, t.damage_mults
+                ),
+            );
+        }
+        Ok(HookResponse::Target(None)) if !is_mock => {
+            pass("target_snapshot", "no locked target (expected outside lock-on)");
+        }
+        other => return fail("target_snapshot", &format!("unexpected: {other:?}")),
+    }
 
     // Extra action protocol checks only when running against fake_hook (--mock)
-    if std::env::args().any(|a| a == "--mock") {
+    if is_mock {
         for act in [
             ActionCommand::AddRunes(100_000),
             ActionCommand::UnlockMap { region_id: 0 },

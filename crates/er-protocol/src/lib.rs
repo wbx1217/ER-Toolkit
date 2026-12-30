@@ -60,6 +60,7 @@ pub mod ids {
     pub const PARRY_ASSIST: FeatureId = FeatureId(14);
     pub const FULL_FRAME_PARRY: FeatureId = FeatureId(15);
     pub const STEALTH_MODE: FeatureId = FeatureId(16);
+    pub const TARGET_HUD: FeatureId = FeatureId(17);
 
     // World & movement
     pub const FREEZE_TIME: FeatureId = FeatureId(20);
@@ -272,6 +273,32 @@ impl Default for TelemetrySnapshot {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TargetSnapshot {
+    pub hp: i32,
+    pub max_hp: i32,
+    pub fp: i32,
+    pub max_fp: i32,
+    pub stamina: i32,
+    pub max_stamina: i32,
+    pub stagger: f32,
+    pub max_stagger: f32,
+    pub stagger_recover_time: f32,
+    /// Effective damage multipliers [Standard, Slash, Strike, Pierce, Magic, Fire, Lightning, Holy]
+    /// (NPC_PARAM_ST base * active SpEffectParam damage_cut_rate modifiers).
+    pub damage_mults: [f32; 8],
+    /// Base NPC_PARAM_ST damage multipliers without SpEffect modifiers.
+    pub base_damage_mults: [f32; 8],
+    /// Status current remaining values [Poison, ScarletRot, Hemorrhage, DeathBlight, Frostbite, Sleep, Madness].
+    /// Note: in Elden Ring `cur` counts down from `max` toward `0`, so buildup = `(max - cur).max(0)`.
+    pub status_cur: [i32; 7],
+    pub status_max: [i32; 7],
+    /// Double-checked immunity (`param_resist >= 999 || runtime_max <= 0`).
+    pub status_immune: [bool; 7],
+    /// True when `chr.chr_type == ChrType::Npc (5)` (common enemy, for optional Death Blight / Madness hiding).
+    pub is_common_enemy: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeatureCapability {
     pub id: FeatureId,
@@ -284,6 +311,7 @@ pub enum HookRequest {
     Ping,
     GetCapabilities,
     GetTelemetry,
+    GetTargetSnapshot,
     QueryEventFlags(Vec<u32>),
     DumpBonfires,
     FetchLocalizedNames(Vec<u32>),
@@ -296,6 +324,7 @@ pub enum HookResponse {
     Pong,
     Capabilities(Vec<FeatureCapability>),
     Telemetry(TelemetrySnapshot),
+    Target(Option<TargetSnapshot>),
     EventFlags(Vec<(u32, bool)>),
     Bonfires(Vec<BonfireInfo>),
     LocalizedNames(Vec<(u32, String)>),
@@ -390,6 +419,7 @@ mod tests {
             HookRequest::Ping,
             HookRequest::GetCapabilities,
             HookRequest::GetTelemetry,
+            HookRequest::GetTargetSnapshot,
             HookRequest::SetFeature {
                 id: ids::GOD_MODE,
                 value: FeatureValue::Bool(true),
@@ -465,6 +495,35 @@ mod tests {
         let (decoded, len): (HookResponse, usize) = decode_frame(&frame).unwrap();
         assert_eq!(len, frame.len());
         assert_eq!(decoded, HookResponse::Telemetry(snap));
+
+        let empty_target = HookResponse::Target(None);
+        let t_frame = encode_frame(&empty_target).unwrap();
+        let (t_decoded, t_len): (HookResponse, usize) = decode_frame(&t_frame).unwrap();
+        assert_eq!(t_len, t_frame.len());
+        assert_eq!(t_decoded, empty_target);
+
+        let target = TargetSnapshot {
+            hp: 18473,
+            max_hp: 33251,
+            fp: 100,
+            max_fp: 200,
+            stamina: 50,
+            max_stamina: 120,
+            stagger: 42.5,
+            max_stagger: 80.0,
+            stagger_recover_time: 4.8,
+            damage_mults: [0.9, 0.9, 0.9, 0.9, 0.8, 1.0, 0.8, 0.6],
+            base_damage_mults: [0.9, 0.9, 0.9, 0.9, 0.8, 1.0, 0.8, 0.6],
+            status_cur: [420, 420, 240, 0, 306, 386, 0],
+            status_max: [420, 420, 420, 0, 306, 386, 0],
+            status_immune: [false, false, false, true, false, false, true],
+            is_common_enemy: false,
+        };
+        let target_resp = HookResponse::Target(Some(target));
+        let frame2 = encode_frame(&target_resp).unwrap();
+        let (decoded2, len2): (HookResponse, usize) = decode_frame(&frame2).unwrap();
+        assert_eq!(len2, frame2.len());
+        assert_eq!(decoded2, target_resp);
     }
 
     #[test]

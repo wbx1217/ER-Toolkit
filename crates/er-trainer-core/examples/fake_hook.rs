@@ -5,7 +5,7 @@ use std::path::Path;
 
 use er_protocol::{
     ActionCommand, FeatureCapability, FeatureId, FeatureValue, HookRequest, HookResponse,
-    PIPE_NAME, TelemetrySnapshot, ids, pickup_mask, read_frame, write_frame,
+    PIPE_NAME, TargetSnapshot, TelemetrySnapshot, ids, pickup_mask, read_frame, write_frame,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
@@ -163,6 +163,8 @@ fn capabilities() -> Vec<FeatureCapability> {
         ids::INCOMING_DAMAGE_MULT,
         ids::PARRY_ASSIST,
         ids::FULL_FRAME_PARRY,
+        ids::STEALTH_MODE,
+        ids::INFINITE_GREAT_RUNE,
         ids::FREEZE_TIME,
         ids::PLAYER_SPEED,
         ids::AUTO_PICKUP,
@@ -179,22 +181,13 @@ fn capabilities() -> Vec<FeatureCapability> {
         ids::SCADUTREE_BLESSING,
         ids::SPIRIT_ASH_BLESSING,
     ];
-    let mut caps: Vec<FeatureCapability> = all
-        .into_iter()
+    all.into_iter()
         .map(|id| FeatureCapability {
             id,
             available: true,
             reason: None,
         })
-        .collect();
-    for reserved in [ids::STEALTH_MODE, ids::INFINITE_GREAT_RUNE] {
-        caps.push(FeatureCapability {
-            id: reserved,
-            available: false,
-            reason: Some("即将支持".into()),
-        });
-    }
-    caps
+        .collect()
 }
 
 fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
@@ -207,6 +200,26 @@ fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
     snap.damage_in_mult = 1.0;
     snap.auto_pickup_range = 2.0;
     snap.auto_pickup_mask = pickup_mask::DEFAULT;
+}
+
+fn mock_malenia_target() -> TargetSnapshot {
+    TargetSnapshot {
+        hp: 18473,
+        max_hp: 33251,
+        fp: 0,
+        max_fp: 0,
+        stamina: 0,
+        max_stamina: 0,
+        stagger: 42.5,
+        max_stagger: 80.0,
+        stagger_recover_time: 4.8,
+        damage_mults: [0.9, 0.9, 0.9, 0.9, 0.8, 1.0, 0.8, 0.6],
+        base_damage_mults: [0.9, 0.9, 0.9, 0.9, 0.8, 1.0, 0.8, 0.6],
+        status_cur: [420, 420, 240, 0, 306, 386, 0],
+        status_max: [420, 420, 420, 0, 306, 386, 0],
+        status_immune: [false, false, false, true, false, false, true],
+        is_common_enemy: false,
+    }
 }
 
 fn handle(
@@ -222,6 +235,7 @@ fn handle(
             snap.active_toggles = toggles.iter().copied().collect();
             HookResponse::Telemetry(snap.clone())
         }
+        HookRequest::GetTargetSnapshot => HookResponse::Target(Some(mock_malenia_target())),
         HookRequest::QueryEventFlags(flags) => {
             let res = flags.into_iter().map(|f| (f, defeated.contains(&f))).collect();
             HookResponse::EventFlags(res)

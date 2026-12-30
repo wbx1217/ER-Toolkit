@@ -317,6 +317,16 @@ impl FeatureRegistry {
                 mini_label: Some("全帧弹反"),
             },
             FeatureSpec {
+                id: ids::TARGET_HUD,
+                category: FeatureCategory::CombatAdvanced,
+                title: "敌情面板",
+                keywords: "diqing hud souls vision 敌人 抗性 韧性 失衡 血条 弱点 异常 悬浮",
+                control: ControlKind::Toggle,
+                persistent: false,
+                hotkey_slot: None,
+                mini_label: Some("敌情面板"),
+            },
+            FeatureSpec {
                 id: ids::OUTGOING_DAMAGE_MULT,
                 category: FeatureCategory::CombatAdvanced,
                 title: "伤害倍率",
@@ -639,7 +649,7 @@ mod tests {
         assert_eq!(hks[9].1.id, ids::ONE_HIT_KILL);
 
         let candidates = reg.all_mini_candidates();
-        assert_eq!(candidates.len(), 22);
+        assert_eq!(candidates.len(), 23);
         assert!(candidates.iter().all(|s| s.mini_label.is_some()));
 
         let minis = reg.resolve_mini_toggles(&FeatureRegistry::default_mini_ids());
@@ -659,6 +669,7 @@ mod tests {
         assert!(reg.card_matches(FeatureCategory::CombatCore, "god", ""));
         assert!(reg.card_matches(FeatureCategory::CombatCore, "潜行", ""));
         assert!(reg.card_matches(FeatureCategory::CombatAdvanced, "弹反", ""));
+        assert!(reg.card_matches(FeatureCategory::CombatAdvanced, "敌情", ""));
         assert!(reg.card_matches(FeatureCategory::AutoPickup, "矿洞锻造石", ""));
         assert!(reg.card_matches(FeatureCategory::LightAndBuff, "light", ""));
         assert!(reg.card_matches(FeatureCategory::Stats, "大卢恩", ""));
