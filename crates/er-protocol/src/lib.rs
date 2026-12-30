@@ -7,6 +7,36 @@ use serde::{Deserialize, Serialize};
 pub const PIPE_NAME: &str = r"\\.\pipe\er_toolkit_hook_v1";
 pub const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
 
+const ILLEGAL_ITEM_IDS: &[u32] = &[
+    0x101DD050, // Deathbed Smalls (cut)
+    0x101DD051,
+    0x101DC880, // Brave's cut armor set
+    0x101DC881,
+    0x101DC882,
+    0x101DC883,
+];
+
+/// Single source of truth for ItemGib safety validation across core and hook.
+pub fn validate_item_gib(item_id: u32, count: u32, upgrade: u8) -> Result<(), &'static str> {
+    if item_id == 0 {
+        return Err("无效的物品 ID");
+    }
+    if ILLEGAL_ITEM_IDS.contains(&item_id) {
+        return Err("已拦截废案/异常物品");
+    }
+    let category = item_id >> 28;
+    if !matches!(category, 0 | 1 | 2 | 4 | 8) {
+        return Err("不支持的物品类别");
+    }
+    if !(1..=999).contains(&count) {
+        return Err("物品数量必须在 1~999 之间");
+    }
+    if upgrade > 25 {
+        return Err("强化等级不能超过 +25");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FeatureId(pub u16);
 
@@ -27,6 +57,9 @@ pub mod ids {
     pub const NO_RUNE_LOSS: FeatureId = FeatureId(11);
     pub const OUTGOING_DAMAGE_MULT: FeatureId = FeatureId(12);
     pub const INCOMING_DAMAGE_MULT: FeatureId = FeatureId(13);
+    pub const PARRY_ASSIST: FeatureId = FeatureId(14);
+    pub const FULL_FRAME_PARRY: FeatureId = FeatureId(15);
+    pub const STEALTH_MODE: FeatureId = FeatureId(16);
 
     // World & movement
     pub const FREEZE_TIME: FeatureId = FeatureId(20);
@@ -34,6 +67,10 @@ pub mod ids {
     pub const SHOW_ALL_MAPS: FeatureId = FeatureId(22);
     pub const SHOW_ALL_GRACES: FeatureId = FeatureId(23);
     pub const FORCE_FAST_TRAVEL: FeatureId = FeatureId(24);
+    pub const AUTO_PICKUP: FeatureId = FeatureId(25);
+    pub const AUTO_PICKUP_RANGE: FeatureId = FeatureId(26);
+    pub const AUTO_PICKUP_SKIP_MINE_STONES: FeatureId = FeatureId(27);
+    pub const AUTO_PICKUP_MASK: FeatureId = FeatureId(28);
 
     // Special effects & weapon buffs (player-scoped, temporary)
     /// `Int`: 0 = off, 1 = starlight (body), 2 = lantern, 3 = sentry torch head light.
@@ -41,6 +78,7 @@ pub mod ids {
     pub const BUFF_DURATION_MULT: FeatureId = FeatureId(31);
     /// Independent passive anti-invisibility effect (Sentry's Torch, SpEffect 416).
     pub const SENTRY_TORCH_REVEAL: FeatureId = FeatureId(32);
+    pub const INFINITE_GREAT_RUNE: FeatureId = FeatureId(33);
 
     // Character stats & DLC blessings (persistent)
     pub const RUNES: FeatureId = FeatureId(40);
@@ -73,6 +111,15 @@ pub mod ids {
                 | SPIRIT_ASH_BLESSING
         )
     }
+}
+
+pub mod pickup_mask {
+    pub const MATERIALS: u8 = 1 << 0;
+    pub const ENEMY_DROPS: u8 = 1 << 1;
+    pub const WORLD_ITEMS: u8 = 1 << 2;
+    pub const LOST_RUNES: u8 = 1 << 3;
+    pub const DEFAULT: u8 = MATERIALS;
+    pub const ALL: u8 = MATERIALS | ENEMY_DROPS | WORLD_ITEMS | LOST_RUNES;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +173,7 @@ pub enum ActionCommand {
         reload_world: bool,
         warp_target: Option<BlockWarpTarget>,
     },
+    AddRunes(i64),
     RollbackAll,
 }
 
@@ -135,8 +183,13 @@ impl ActionCommand {
             self,
             ActionCommand::ItemGib { .. }
                 | ActionCommand::ResetEventFlags { .. }
+                | ActionCommand::AddRunes(_)
                 | ActionCommand::UnlockMap { .. }
                 | ActionCommand::UnlockGrace {
+                    permanent: true,
+                    ..
+                }
+                | ActionCommand::ApplySpEffect {
                     permanent: true,
                     ..
                 }
@@ -146,6 +199,14 @@ impl ActionCommand {
 
 fn default_one() -> f32 {
     1.0
+}
+
+fn default_two() -> f32 {
+    2.0
+}
+
+fn default_pickup_mask() -> u8 {
+    pickup_mask::DEFAULT
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,22 +223,6 @@ pub struct BonfireInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
     pub in_world: bool,
-    pub hp: i32,
-    pub max_hp: i32,
-    pub fp: i32,
-    pub max_fp: i32,
-    pub stamina: i32,
-    pub max_stamina: i32,
-    pub level: u32,
-    pub runes: u32,
-    pub vigor: u32,
-    pub mind: u32,
-    pub endurance: u32,
-    pub strength: u32,
-    pub dexterity: u32,
-    pub intelligence: u32,
-    pub faith: u32,
-    pub arcane: u32,
     pub scadutree_blessing: u8,
     pub spirit_ash_blessing: u8,
     pub time_hour: u32,
@@ -196,28 +241,18 @@ pub struct TelemetrySnapshot {
     pub damage_out_mult: f32,
     #[serde(default = "default_one")]
     pub damage_in_mult: f32,
+    #[serde(default = "default_two")]
+    pub auto_pickup_range: f32,
+    #[serde(default = "default_pickup_mask")]
+    pub auto_pickup_mask: u8,
+    #[serde(default)]
+    pub session_id: u64,
 }
 
 impl Default for TelemetrySnapshot {
     fn default() -> Self {
         Self {
             in_world: false,
-            hp: 0,
-            max_hp: 0,
-            fp: 0,
-            max_fp: 0,
-            stamina: 0,
-            max_stamina: 0,
-            level: 0,
-            runes: 0,
-            vigor: 0,
-            mind: 0,
-            endurance: 0,
-            strength: 0,
-            dexterity: 0,
-            intelligence: 0,
-            faith: 0,
-            arcane: 0,
             scadutree_blessing: 0,
             spirit_ash_blessing: 0,
             time_hour: 0,
@@ -230,6 +265,9 @@ impl Default for TelemetrySnapshot {
             block_id: 0,
             damage_out_mult: 1.0,
             damage_in_mult: 1.0,
+            auto_pickup_range: 2.0,
+            auto_pickup_mask: pickup_mask::DEFAULT,
+            session_id: 0,
         }
     }
 }
@@ -361,6 +399,30 @@ mod tests {
                 value: FeatureValue::Float(1.5),
             },
             HookRequest::SetFeature {
+                id: ids::AUTO_PICKUP,
+                value: FeatureValue::Bool(true),
+            },
+            HookRequest::SetFeature {
+                id: ids::AUTO_PICKUP_RANGE,
+                value: FeatureValue::Float(3.0),
+            },
+            HookRequest::SetFeature {
+                id: ids::AUTO_PICKUP_SKIP_MINE_STONES,
+                value: FeatureValue::Bool(true),
+            },
+            HookRequest::SetFeature {
+                id: ids::AUTO_PICKUP_MASK,
+                value: FeatureValue::Int(pickup_mask::ALL as i64),
+            },
+            HookRequest::SetFeature {
+                id: ids::PARRY_ASSIST,
+                value: FeatureValue::Bool(true),
+            },
+            HookRequest::SetFeature {
+                id: ids::FULL_FRAME_PARRY,
+                value: FeatureValue::Bool(true),
+            },
+            HookRequest::SetFeature {
                 id: ids::RUNES,
                 value: FeatureValue::Int(500_000),
             },
@@ -371,6 +433,7 @@ mod tests {
             HookRequest::RunAction(ActionCommand::WarpCoords {
                 pos: [10.0, 20.0, 30.0],
             }),
+            HookRequest::RunAction(ActionCommand::AddRunes(100_000)),
             HookRequest::RunAction(ActionCommand::RollbackAll),
         ];
 
@@ -386,17 +449,16 @@ mod tests {
 
         let snap = TelemetrySnapshot {
             in_world: true,
-            hp: 1900,
-            max_hp: 1900,
-            level: 150,
-            runes: 482_500,
             scadutree_blessing: 12,
             spirit_ash_blessing: 7,
             time_hour: 14,
             time_minute: 20,
             pos: [1.5, 2.5, 3.5],
-            active_toggles: vec![ids::GOD_MODE, ids::FREEZE_TIME],
+            active_toggles: vec![ids::GOD_MODE, ids::FREEZE_TIME, ids::AUTO_PICKUP],
             player_speed: 1.5,
+            auto_pickup_range: 3.0,
+            auto_pickup_mask: pickup_mask::MATERIALS | pickup_mask::ENEMY_DROPS,
+            session_id: 0x1234_5678,
             ..Default::default()
         };
         let frame = encode_frame(&HookResponse::Telemetry(snap.clone())).unwrap();
@@ -425,6 +487,17 @@ mod tests {
             permanent: false
         }
         .is_persistent());
+        assert!(ActionCommand::ApplySpEffect {
+            effect_id: 1,
+            permanent: true
+        }
+        .is_persistent());
+        assert!(!ActionCommand::ApplySpEffect {
+            effect_id: 1,
+            permanent: false
+        }
+        .is_persistent());
+        assert!(ActionCommand::AddRunes(100_000).is_persistent());
         assert!(!ActionCommand::RollbackAll.is_persistent());
     }
 
@@ -439,5 +512,17 @@ mod tests {
             decode_frame::<HookRequest>(&bad_len),
             Err(FrameError::PayloadTooLarge(_))
         ));
+    }
+
+    #[test]
+    fn validates_item_gib_shared_rules() {
+        assert!(validate_item_gib(0, 1, 0).is_err());
+        assert!(validate_item_gib(0x101DD050, 1, 0).is_err());
+        assert!(validate_item_gib(0x101DC880, 1, 0).is_err());
+        assert!(validate_item_gib(0x30000001, 1, 0).is_err());
+        assert!(validate_item_gib(0x40000001, 0, 0).is_err());
+        assert!(validate_item_gib(0x40000001, 1000, 0).is_err());
+        assert!(validate_item_gib(0x008A3EA0, 1, 26).is_err());
+        assert!(validate_item_gib(0x008A3EA0, 1, 25).is_ok());
     }
 }
