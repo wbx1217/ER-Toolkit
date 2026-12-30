@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
+use er_trainer_core::FeatureRegistry;
+
 fn config_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Toolkit"))
 }
@@ -29,6 +31,10 @@ fn parse_pos(v: &str) -> Option<([f32; 3], i32)> {
             parts[2].parse::<f32>(),
             parts[3].parse::<i32>(),
         )
+        && x.is_finite()
+        && y.is_finite()
+        && z.is_finite()
+        && !(x.abs() < 0.001 && y.abs() < 0.001 && z.abs() < 0.001)
     {
         Some(([x, y, z], block))
     } else {
@@ -45,6 +51,11 @@ pub struct AppConfig {
     pub favorite_bosses: HashSet<u32>,
     pub auto_mini_in_world: bool,
     pub mini_opacity: u8,
+    pub theme_mode: String,
+    pub mini_toggles: Vec<u16>,
+    pub mini_show_speed: bool,
+    pub mini_show_damage: bool,
+    pub mini_show_slots: bool,
     pub hotkey_mode: String,
     pub launch_mode: String,
     pub launch_custom_path: String,
@@ -59,7 +70,12 @@ impl Default for AppConfig {
             favorite_items: HashSet::new(),
             favorite_bosses: HashSet::new(),
             auto_mini_in_world: false,
-            mini_opacity: 100,
+            mini_opacity: 90,
+            theme_mode: "dark".to_string(),
+            mini_toggles: FeatureRegistry::default_mini_ids(),
+            mini_show_speed: true,
+            mini_show_damage: true,
+            mini_show_slots: true,
             hotkey_mode: "alt".to_string(),
             launch_mode: "me3".to_string(),
             launch_custom_path: String::new(),
@@ -120,6 +136,37 @@ impl AppConfig {
                     }
                 }
                 "mini_alpha" => legacy_alpha = v == "1" || v == "true",
+                "theme_mode" => {
+                    cfg.theme_mode = if v.eq_ignore_ascii_case("light") {
+                        "light".to_string()
+                    } else {
+                        "dark".to_string()
+                    };
+                }
+                "mini_toggles" => {
+                    let mut parsed = Vec::new();
+                    for tok in v.split(',').filter(|s| !s.is_empty()) {
+                        if let Ok(id) = tok.parse::<u16>()
+                            && !parsed.contains(&id)
+                        {
+                            parsed.push(id);
+                        }
+                    }
+                    cfg.mini_toggles = parsed;
+                }
+                "mini_bars" => {
+                    cfg.mini_show_speed = false;
+                    cfg.mini_show_damage = false;
+                    cfg.mini_show_slots = false;
+                    for tok in v.split(',').filter(|s| !s.is_empty()) {
+                        match tok {
+                            "speed" => cfg.mini_show_speed = true,
+                            "damage" => cfg.mini_show_damage = true,
+                            "slots" => cfg.mini_show_slots = true,
+                            _ => {}
+                        }
+                    }
+                }
                 "hotkeys" => cfg.hotkey_mode = v.to_lowercase(),
                 "launch_mode" => cfg.launch_mode = v.to_lowercase(),
                 "launch_custom" => cfg.launch_custom_path = v.to_string(),
@@ -174,6 +221,32 @@ impl AppConfig {
             if self.auto_mini_in_world { "1" } else { "0" }
         ));
         lines.push(format!("mini_opacity\t{}", self.mini_opacity.clamp(40, 100)));
+        lines.push(format!(
+            "theme_mode\t{}",
+            if self.theme_mode.eq_ignore_ascii_case("light") {
+                "light"
+            } else {
+                "dark"
+            }
+        ));
+        let mini_joined = self
+            .mini_toggles
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        lines.push(format!("mini_toggles\t{mini_joined}"));
+        let mut bars = Vec::new();
+        if self.mini_show_speed {
+            bars.push("speed");
+        }
+        if self.mini_show_damage {
+            bars.push("damage");
+        }
+        if self.mini_show_slots {
+            bars.push("slots");
+        }
+        lines.push(format!("mini_bars\t{}", bars.join(",")));
         lines.push(format!("hotkeys\t{}", self.hotkey_mode));
         lines.push(format!("launch_mode\t{}", self.launch_mode));
         if !self.launch_custom_path.is_empty() {
@@ -246,13 +319,18 @@ mod tests {
             ],
             auto_mini_in_world: true,
             mini_opacity: 70,
+            theme_mode: "light".into(),
+            mini_toggles: vec![1, 2, 16, 33],
+            mini_show_speed: true,
+            mini_show_damage: false,
+            mini_show_slots: true,
             hotkey_mode: "alt".into(),
             launch_mode: "steam".into(),
             launch_custom_path: "D:\\Tools\\mod.exe".into(),
             ..Default::default()
         };
         cfg.hidden_modules.insert("mods".into());
-        cfg.collapsed_sections.insert("effects".into());
+        cfg.collapsed_sections.insert("light".into());
         cfg.collapsed_sections.insert("stats".into());
         cfg.favorite_items.insert(0x8A3EA0);
         cfg.favorite_bosses.insert(101);
@@ -265,7 +343,39 @@ mod tests {
         assert_eq!(parsed.favorite_bosses, cfg.favorite_bosses);
         assert!(parsed.auto_mini_in_world);
         assert_eq!(parsed.mini_opacity, 70);
+        assert_eq!(parsed.theme_mode, "light");
+        assert_eq!(parsed.mini_toggles, vec![1, 2, 16, 33]);
+        assert!(parsed.mini_show_speed);
+        assert!(!parsed.mini_show_damage);
+        assert!(parsed.mini_show_slots);
         assert_eq!(parsed.launch_mode, "steam");
         assert_eq!(parsed.launch_custom_path, "D:\\Tools\\mod.exe");
+    }
+
+    #[test]
+    fn empty_mini_lists_and_legacy_defaults_are_preserved() {
+        let empty = AppConfig::parse("mini_toggles\t\nmini_bars\t\ntheme_mode\tunknown\n");
+        assert!(empty.mini_toggles.is_empty());
+        assert!(!empty.mini_show_speed);
+        assert!(!empty.mini_show_damage);
+        assert!(!empty.mini_show_slots);
+        assert_eq!(empty.theme_mode, "dark");
+
+        let legacy = AppConfig::parse("hotkeys\talt\n");
+        assert_eq!(legacy.mini_toggles, FeatureRegistry::default_mini_ids());
+        assert!(legacy.mini_show_speed && legacy.mini_show_damage && legacy.mini_show_slots);
+        assert_eq!(legacy.mini_opacity, 90);
+        assert_eq!(legacy.theme_mode, "dark");
+
+        let deduped = AppConfig::parse("mini_toggles\t1,2,1,bad,33\n");
+        assert_eq!(deduped.mini_toggles, vec![1, 2, 33]);
+    }
+
+    #[test]
+    fn parse_pos_rejects_non_finite_and_zero() {
+        assert_eq!(parse_pos("NaN,1.0,2.0,10"), None);
+        assert_eq!(parse_pos("inf,1.0,2.0,10"), None);
+        assert_eq!(parse_pos("0.0,0.0,0.0,10"), None);
+        assert_eq!(parse_pos("1.0,2.0,3.0,10"), Some(([1.0, 2.0, 3.0], 10)));
     }
 }

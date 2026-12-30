@@ -198,7 +198,7 @@ pub fn launch_game(path: &str) -> Result<(), String> {
         .map_err(|_| "启动游戏失败，请重试".to_string())?
 }
 
-pub fn pick_launch_file() -> Option<String> {
+pub fn pick_launch_file(hwnd_owner: isize) -> Option<String> {
     let filter = "启动程序 (*.bat;*.exe;*.lnk;*.cmd)\0*.bat;*.exe;*.lnk;*.cmd\0所有文件 (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect::<Vec<u16>>();
@@ -207,7 +207,7 @@ pub fn pick_launch_file() -> Option<String> {
 
     let mut ofn = OpenFileNameW {
         l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
-        hwnd_owner: 0,
+        hwnd_owner,
         h_instance: 0,
         lpstr_filter: filter.as_ptr(),
         lpstr_custom_filter: std::ptr::null_mut(),

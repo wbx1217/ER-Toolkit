@@ -34,6 +34,7 @@ icon_assets!(
         PinOff,
         Maximize2,
         PictureInPicture2,
+        Download,
         X,
     ]
 );
@@ -80,6 +81,9 @@ pub const USED_ICONS: &[IconName] = &[
     IconName::RotateCcw,
     IconName::RefreshCw,
     IconName::Settings2,
+    IconName::Settings,
+    IconName::Info,
+    IconName::Download,
     IconName::Keyboard,
     IconName::Gamepad2,
     IconName::ArrowLeftRight,

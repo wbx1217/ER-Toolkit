@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
-use er_protocol::{ActionCommand, FeatureId, ids};
+use er_protocol::{ActionCommand, FeatureId};
+use er_trainer_core::FeatureRegistry;
 
 use crate::ipc::TrainerClient;
 
@@ -13,17 +14,8 @@ const MOD_ALT: u32 = 0x0001;
 const MOD_NOREPEAT: u32 = 0x4000;
 const VK_M: u32 = 0x4D;
 
-const HOTKEY_RESET: i32 = 10;
-const HOTKEY_TOGGLE_WINDOW: i32 = 11;
-const HOTKEY_TOGGLES: [(i32, FeatureId, &str); 7] = [
-    (1, ids::GOD_MODE, "无敌模式"),
-    (2, ids::INF_HP, "无限生命"),
-    (3, ids::INF_FP, "无限专注"),
-    (4, ids::INF_STAMINA, "无限精力"),
-    (5, ids::ONE_HIT_KILL, "一击必杀"),
-    (6, ids::IMMUNE_STATUS, "免疫异常状态"),
-    (7, ids::DISABLE_ENEMY_AI, "禁用敌人 AI"),
-];
+const HOTKEY_RESET: i32 = 20;
+const HOTKEY_TOGGLE_WINDOW: i32 = 21;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyMode {
@@ -62,25 +54,25 @@ impl HotkeyMode {
     pub fn label(self) -> &'static str {
         match self {
             HotkeyMode::Off => "关闭",
-            HotkeyMode::Alt => "Alt+0~7",
-            HotkeyMode::Fn => "F1~F8",
-            HotkeyMode::Numpad => "Num 0~7",
+            HotkeyMode::Alt => "Alt+1~0",
+            HotkeyMode::Fn => "F1~F10",
+            HotkeyMode::Numpad => "Num1~0",
         }
     }
 
     pub fn footer_label(self) -> &'static str {
         match self {
             HotkeyMode::Off => "热键已关闭",
-            HotkeyMode::Alt => "Alt+0~7",
-            HotkeyMode::Fn => "F1~F8",
-            HotkeyMode::Numpad => "Num 0~7",
+            HotkeyMode::Alt => "Alt+1~0",
+            HotkeyMode::Fn => "F1~F10",
+            HotkeyMode::Numpad => "Num1~0",
         }
     }
 
     pub fn badge(self, idx: usize) -> Option<&'static str> {
-        const ALT: [&str; 7] = ["A1", "A2", "A3", "A4", "A5", "A6", "A7"];
-        const FN: [&str; 7] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7"];
-        const NUM: [&str; 7] = ["N1", "N2", "N3", "N4", "N5", "N6", "N7"];
+        const ALT: [&str; 10] = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A0"];
+        const FN: [&str; 10] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"];
+        const NUM: [&str; 10] = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N0"];
         match self {
             HotkeyMode::Off => None,
             HotkeyMode::Alt => ALT.get(idx).copied(),
@@ -89,23 +81,23 @@ impl HotkeyMode {
         }
     }
 
-    fn bindings(self) -> Option<(u32, [u32; 7], u32)> {
+    fn bindings(self) -> Option<(u32, [u32; 10], u32)> {
         match self {
             HotkeyMode::Off => None,
             HotkeyMode::Alt => Some((
                 MOD_ALT | MOD_NOREPEAT,
-                [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37],
-                0x30,
+                [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30],
+                0x08, // VK_BACK (Alt+Backspace)
             )),
             HotkeyMode::Fn => Some((
                 MOD_NOREPEAT,
-                [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76],
-                0x77,
+                [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79],
+                0x7A, // VK_F11
             )),
             HotkeyMode::Numpad => Some((
                 MOD_NOREPEAT,
-                [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67],
-                0x60,
+                [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x60],
+                0x6E, // VK_DECIMAL (Num.)
             )),
         }
     }
@@ -219,9 +211,18 @@ fn hotkey_thread(
         return;
     };
 
-    let mut registered = Vec::with_capacity(HOTKEY_TOGGLES.len() + 2);
-    for (idx, &(id, _, _)) in HOTKEY_TOGGLES.iter().enumerate() {
-        if unsafe { RegisterHotKey(0, id, mods, toggle_vks[idx]) } != 0 {
+    let registry = FeatureRegistry::new();
+    let hotkey_toggles: Vec<(i32, FeatureId, &'static str)> = registry
+        .hotkey_toggles()
+        .into_iter()
+        .map(|(slot, spec)| ((slot as i32) + 1, spec.id, spec.title))
+        .collect();
+
+    let mut registered = Vec::with_capacity(hotkey_toggles.len() + 2);
+    for (idx, &(id, _, _)) in hotkey_toggles.iter().enumerate() {
+        if let Some(&vk) = toggle_vks.get(idx)
+            && unsafe { RegisterHotKey(0, id, mods, vk) } != 0
+        {
             registered.push(id);
         }
     }
@@ -263,22 +264,18 @@ fn hotkey_thread(
                 }
                 continue;
             }
-            let snap = client.snapshot();
             if hk_id == HOTKEY_RESET {
-                if snap.connected {
-                    client.run_action(ActionCommand::RollbackAll);
-                    client.show_toast("已还原全部修改");
+                if client.snapshot().connected {
+                    client.run_action_with_toast(ActionCommand::RollbackAll, "已还原全部修改");
                 }
             } else if let Some(&(_, fid, label)) =
-                HOTKEY_TOGGLES.iter().find(|&&(id, _, _)| id == hk_id)
+                hotkey_toggles.iter().find(|&&(id, _, _)| id == hk_id)
+                && client.toggle_bool(fid, Some(label)).is_none()
             {
-                if snap.connected && snap.telemetry.in_world {
-                    let next = !snap.telemetry.active_toggles.contains(&fid);
-                    client.set_bool(fid, next);
-                    client.show_toast(format!("{label}：{}", if next { "已开启" } else { "已关闭" }));
-                } else {
-                    client.show_toast("请先进入游戏世界");
-                }
+                let msg = client
+                    .feature_unavailable_reason(fid)
+                    .unwrap_or_else(|| "请先进入游戏世界".into());
+                client.show_toast(msg);
             }
         }
     }
@@ -287,5 +284,50 @@ fn hotkey_thread(
         unsafe {
             let _ = UnregisterHotKey(0, id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_modes_have_expected_10_plus_1_bindings_and_badges() {
+        assert_eq!(HotkeyMode::Off.bindings(), None);
+        assert_eq!(HotkeyMode::Off.badge(0), None);
+
+        let (alt_mods, alt_vks, alt_reset) = HotkeyMode::Alt.bindings().unwrap();
+        assert_eq!(alt_mods, MOD_ALT | MOD_NOREPEAT);
+        assert_eq!(
+            alt_vks,
+            [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30]
+        );
+        assert_eq!(alt_reset, 0x08);
+        assert_eq!(HotkeyMode::Alt.badge(0), Some("A1"));
+        assert_eq!(HotkeyMode::Alt.badge(8), Some("A9"));
+        assert_eq!(HotkeyMode::Alt.badge(9), Some("A0"));
+        assert_eq!(HotkeyMode::Alt.badge(10), None);
+
+        let (fn_mods, fn_vks, fn_reset) = HotkeyMode::Fn.bindings().unwrap();
+        assert_eq!(fn_mods, MOD_NOREPEAT);
+        assert_eq!(
+            fn_vks,
+            [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79]
+        );
+        assert_eq!(fn_reset, 0x7A);
+        assert_eq!(HotkeyMode::Fn.badge(0), Some("F1"));
+        assert_eq!(HotkeyMode::Fn.badge(9), Some("F10"));
+        assert_eq!(HotkeyMode::Fn.badge(10), None);
+
+        let (num_mods, num_vks, num_reset) = HotkeyMode::Numpad.bindings().unwrap();
+        assert_eq!(num_mods, MOD_NOREPEAT);
+        assert_eq!(
+            num_vks,
+            [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x60]
+        );
+        assert_eq!(num_reset, 0x6E);
+        assert_eq!(HotkeyMode::Numpad.badge(0), Some("N1"));
+        assert_eq!(HotkeyMode::Numpad.badge(9), Some("N0"));
+        assert_eq!(HotkeyMode::Numpad.badge(10), None);
     }
 }

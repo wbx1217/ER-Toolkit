@@ -1,4 +1,5 @@
 use std::mem::size_of;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -55,6 +56,16 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: isize,
+        dw_attribute: u32,
+        pv_attribute: *const u32,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
@@ -64,23 +75,28 @@ const HWND_TOPMOST: isize = -1;
 const HWND_NOTOPMOST: isize = -2;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOZORDER: u32 = 0x0004;
 const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+const GWL_STYLE: i32 = -16;
 const GWL_EXSTYLE: i32 = -20;
+const WS_POPUP: isize = 0x8000_0000u32 as isize;
+const WS_VISIBLE: isize = 0x1000_0000;
 const WS_EX_LAYERED: isize = 0x0008_0000;
 const LWA_ALPHA: u32 = 0x0000_0002;
 const SW_HIDE: i32 = 0;
 const SW_RESTORE: i32 = 9;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWCP_ROUND: u32 = 2;
+
+static SAVED_NORMAL_STYLE: AtomicIsize = AtomicIsize::new(0);
 
 pub fn animations_enabled() -> bool {
     let mut enabled: u32 = 1;
     let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut enabled, 0) };
-    if ok == 0 {
-        true
-    } else {
-        enabled != 0
-    }
+    if ok == 0 { true } else { enabled != 0 }
 }
 
 unsafe extern "system" fn find_window_cb(hwnd: isize, lparam: isize) -> i32 {
@@ -116,6 +132,45 @@ fn ensure_not_iconic(hwnd: isize) {
     }
 }
 
+pub fn set_window_borderless(hwnd: isize, borderless: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if borderless {
+            if SAVED_NORMAL_STYLE.load(Ordering::Acquire) == 0 && (cur & WS_POPUP) == 0 {
+                SAVED_NORMAL_STYLE.store(cur, Ordering::Release);
+            }
+            let target = WS_POPUP | WS_VISIBLE;
+            if cur != target {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, target);
+            }
+        } else {
+            let saved = SAVED_NORMAL_STYLE.load(Ordering::Acquire);
+            if saved != 0 && cur != saved {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, saved);
+            }
+        }
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref,
+            size_of::<u32>() as u32,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 fn outer_size_for_client(hwnd: isize, logical_w: f32, logical_h: f32, scale: f32) -> (i32, i32) {
     let mut win_rc = Rect::default();
     let mut cli_rc = Rect::default();
@@ -124,7 +179,7 @@ fn outer_size_for_client(hwnd: isize, logical_w: f32, logical_h: f32, scale: f32
         let _ = GetClientRect(hwnd, &mut cli_rc);
     }
     let (frame_w, frame_h) = if cli_rc.right <= cli_rc.left || cli_rc.bottom <= cli_rc.top {
-        ((16.0 * scale).round() as i32, (39.0 * scale).round() as i32)
+        (0, 0)
     } else {
         let raw_w = (win_rc.right - win_rc.left) - (cli_rc.right - cli_rc.left);
         let raw_h = (win_rc.bottom - win_rc.top) - (cli_rc.bottom - cli_rc.top);
@@ -185,7 +240,13 @@ pub fn place_window_top_right(
     }
 }
 
-pub fn place_window_centered(hwnd: isize, logical_w: f32, logical_h: f32, scale: f32) {
+pub fn place_window_centered(
+    hwnd: isize,
+    logical_w: f32,
+    logical_h: f32,
+    scale: f32,
+    activate: bool,
+) {
     if hwnd == 0 {
         return;
     }
@@ -197,8 +258,9 @@ pub fn place_window_centered(hwnd: isize, logical_w: f32, logical_h: f32, scale:
     };
     let x = work.left + ((work.right - work.left) - outer_w) / 2;
     let y = work.top + ((work.bottom - work.top) - outer_h) / 2;
+    let flags = if activate { 0 } else { SWP_NOACTIVATE };
     unsafe {
-        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, outer_w, outer_h, 0);
+        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, outer_w, outer_h, flags);
     }
 }
 
