@@ -1,29 +1,25 @@
-use std::collections::HashSet;
-
 use eldenring::cs::{
-    CSEventFlagMan, CSEventManImp, ChrInsExt, ChrInsModuleContainer, GameDataMan, PlayerIns,
-    SoloParamRepository, SpEffectParam, SpEffectVfxParam, SpecialEffectEntry, TimeTransitionParams,
+    CSEventFlagMan, CSEventManImp, ChrInsExt, GameDataMan, PlayerIns, TimeTransitionParams,
     WorldAreaTime, WorldChrMan, WorldChrManDbg, WorldChrManDbgFlags,
 };
 use eldenring::position::{BlockPosition, PositionDelta};
 use er_protocol::{
-    ActionCommand, HookRequest, HookResponse, FeatureCapability, FeatureId, FeatureValue,
+    ActionCommand, FeatureCapability, FeatureId, FeatureValue, HookRequest, HookResponse,
     TelemetrySnapshot, ids,
 };
 use fromsoftware_shared::FromStatic;
 
 use crate::log_line;
+use crate::modifiers::{
+    SENTRY_TORCH_SPEFFECT_ID, apply_light_mode, current_session_id, is_player_locomoting,
+    reset_player_and_mount_speed, restore_scaled_buffs, rollback_all, sanitize_time_multiplier,
+};
+use crate::parry;
 use crate::patch;
+use crate::pickup;
 use crate::rollback::RollbackManager;
 use crate::world;
 
-const STARLIGHT_SPEFFECT_ID: i32 = 1_414_000;
-const LANTERN_SPEFFECT_ID: i32 = 3_245;
-const SENTRY_TORCH_SPEFFECT_ID: i32 = 416;
-const GLOWSTONE_SFX_ID: i32 = 302_031;
-const BODY_INNER_DMY_ID: i16 = 905;
-const POST_WARP_REST_DELAY_FRAMES: u8 = 10;
-const WARP_HOOK_TIMEOUT_FRAMES: u32 = 900;
 const OVERWORLD_GRID_SIZE: f32 = 256.0;
 const INSTANT_WARP_MAX_DIST_SQ: f32 = 220.0 * 220.0;
 
@@ -62,21 +58,20 @@ fn apply_havok_delta(player: &mut PlayerIns, delta: PositionDelta) {
     }
 }
 
-fn dbg_flags_mut() -> Option<&'static mut WorldChrManDbgFlags> {
+pub(crate) fn dbg_flags_mut() -> Option<&'static mut WorldChrManDbgFlags> {
     if unsafe { WorldChrManDbg::instance() }.is_err() {
         return None;
     }
     unsafe { WorldChrManDbgFlags::instance_mut() }.ok()
 }
 
-fn main_player_mut() -> Option<&'static mut PlayerIns> {
+pub(crate) fn main_player_mut() -> Option<&'static mut PlayerIns> {
     let world = unsafe { WorldChrMan::instance_mut() }.ok()?;
     world.main_player.as_deref_mut()
 }
 
-fn dbg_flag_mut(flags: &mut WorldChrManDbgFlags, id: FeatureId) -> Option<&mut bool> {
+pub(crate) fn dbg_flag_mut(flags: &mut WorldChrManDbgFlags, id: FeatureId) -> Option<&mut bool> {
     Some(match id {
-        ids::GOD_MODE => &mut flags.player_no_dead,
         ids::INF_FP => &mut flags.all_no_mp_consume,
         ids::INF_STAMINA => &mut flags.all_no_stamina_consume,
         ids::INF_GOODS => &mut flags.player_no_goods_consume,
@@ -87,244 +82,10 @@ fn dbg_flag_mut(flags: &mut WorldChrManDbgFlags, id: FeatureId) -> Option<&mut b
     })
 }
 
-fn ensure_speffect(player: &mut PlayerIns, effect_id: i32) {
-    let mut found = false;
-    let mut refresh_ptr: Option<*mut SpecialEffectEntry> = None;
-    for entry in player.chr_ins.special_effect.entries() {
-        if entry.param_id == effect_id {
-            found = true;
-            if entry.duration > 0.0 && entry.removal_timer > 0.0 && entry.removal_timer < 15.0 {
-                refresh_ptr = Some(entry as *const SpecialEffectEntry as *mut SpecialEffectEntry);
-            }
-            break;
-        }
-    }
-    if let Some(ptr) = refresh_ptr {
-        unsafe {
-            (*ptr).removal_timer = (*ptr).duration;
-        }
-    } else if !found {
-        player.chr_ins.apply_speffect(effect_id, true);
-    }
-}
-
-fn time_diff_minutes(h1: u32, m1: u32, h2: u32, m2: u32) -> u32 {
-    let t1 = (h1 % 24) * 60 + (m1 % 60);
-    let t2 = (h2 % 24) * 60 + (m2 % 60);
-    let d = t1.abs_diff(t2);
-    d.min(1440 - d)
-}
-
-fn patch_lantern_vfx(rollback: &mut RollbackManager, torch_head: bool) {
-    let saved_ids: Vec<u32> = if let Some(orig) = &rollback.orig_lantern_vfx {
-        orig.iter().map(|(id, _, _)| *id).collect()
-    } else {
-        let Ok(repo) = (unsafe { SoloParamRepository::instance() }) else {
-            return;
-        };
-        let mut ids = Vec::new();
-        if let Some(row) = repo.get::<SpEffectParam>(LANTERN_SPEFFECT_ID as u32) {
-            for raw in [row.vfx_id(), row.vfx_id1()] {
-                if raw >= 0 && !ids.contains(&(raw as u32)) {
-                    ids.push(raw as u32);
-                }
-            }
-        }
-        if ids.is_empty() {
-            ids.extend([5400u32, 5401u32]);
-        }
-        ids
-    };
-
-    let Ok(repo) = (unsafe { SoloParamRepository::instance_mut() }) else {
-        return;
-    };
-
-    if rollback.orig_lantern_vfx.is_none() {
-        let mut orig = Vec::with_capacity(saved_ids.len());
-        for vfx_id in saved_ids {
-            if let Some(row) = repo.get_mut::<SpEffectVfxParam>(vfx_id) {
-                orig.push((vfx_id, row.midst_sfx_id(), row.midst_dmy_id()));
-            }
-        }
-        log_line(&format!("saved orig lantern vfx: {orig:?}"));
-        rollback.orig_lantern_vfx = Some(orig);
-    }
-
-    let Some(orig) = rollback.orig_lantern_vfx.as_ref() else {
-        return;
-    };
-    for (idx, &(vfx_id, orig_sfx, orig_dmy)) in orig.iter().enumerate() {
-        if let Some(row) = repo.get_mut::<SpEffectVfxParam>(vfx_id) {
-            if torch_head {
-                if idx == 0 {
-                    row.set_midst_sfx_id(GLOWSTONE_SFX_ID);
-                    row.set_midst_dmy_id(BODY_INNER_DMY_ID);
-                } else {
-                    row.set_midst_sfx_id(-1);
-                }
-            } else {
-                row.set_midst_sfx_id(orig_sfx);
-                row.set_midst_dmy_id(orig_dmy);
-            }
-        }
-    }
-}
-
-fn fill_player_resistances(player: &PlayerIns) {
-    let modules_base = &*player.chr_ins.modules as *const ChrInsModuleContainer as *const u8;
-    let resist_ptr = unsafe { *(modules_base.add(0x20) as *const usize) };
-    if resist_ptr <= 0x10000 {
-        return;
-    }
-    unsafe {
-        let cur = (resist_ptr + 0x10) as *mut i32;
-        let max = (resist_ptr + 0x2C) as *const i32;
-        for i in 0..7usize {
-            let max_val = *max.add(i);
-            if max_val > 0 {
-                *cur.add(i) = max_val;
-            }
-        }
-    }
-}
-
-pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
-    let player_opt = main_player_mut();
-
-    let mut warp_event = None;
-    if let Some(pending) = rollback.pending_warp.as_mut() {
-        pending.frames_elapsed += 1;
-        if player_opt.is_none() {
-            pending.saw_loading = true;
-        }
-        let landed = pending.saw_loading && player_opt.is_some();
-        let timed_out = pending.frames_elapsed >= WARP_HOOK_TIMEOUT_FRAMES;
-        if landed || timed_out {
-            warp_event = Some(landed && pending.restore_on_land);
-        }
-    }
-    if let Some(should_restore) = warp_event {
-        patch::uninstall_warp_hooks(rollback);
-        if should_restore {
-            rollback.rest_countdown = Some(POST_WARP_REST_DELAY_FRAMES);
-        }
-    }
-
-    if player_opt.is_some()
-        && let Some(left) = rollback.rest_countdown.as_mut()
-    {
-        if *left > 0 {
-            *left -= 1;
-        } else {
-            rollback.rest_countdown = None;
-            if let Ok(event_man) = unsafe { CSEventManImp::instance_mut() } {
-                let mut params = TimeTransitionParams::bonfire_rest();
-                params.reset_world = false;
-                params.reset_main_character = true;
-                params.reset_magic_charges = true;
-                params.restore_estus = true;
-                params.black_screen_time = 0.0;
-                params.fade_out_time = 0.05;
-                params.fade_in_time = 0.15;
-                event_man.world_area_time.fade_out_and_pass_time(params);
-                log_line("post-warp full rest restore triggered");
-            }
-        }
-    }
-
-    let Some(player) = player_opt else {
-        return;
-    };
-
-    // True Time Lock: keep multiplier at 0 AND snap clock back after death/respawn jumps.
-    if rollback.freeze_time_active
-        && let Ok(time) = unsafe { WorldAreaTime::instance_mut() }
-    {
-        if time.time_passage_multiplier != 0.0 {
-            time.time_passage_multiplier = 0.0;
-        }
-        if let Some((lh, lm)) = rollback.locked_time {
-            let cur_h = time.clock.date.hours() as u32;
-            let cur_m = time.clock.date.minutes() as u32;
-            if time_diff_minutes(cur_h, cur_m, lh, lm) >= 2 {
-                time.request_time(lh, lm, 0);
-            }
-        }
-    }
-
-    if rollback.inf_hp_active {
-        let data = &mut player.chr_ins.modules.data;
-        if data.max_hp > 0 {
-            data.hp = data.max_hp;
-        }
-    }
-
-    if rollback.immune_status_active {
-        fill_player_resistances(player);
-    }
-
-    if let Some(speed) = rollback.player_speed {
-        player.chr_ins.modules.behavior.animation_speed = speed;
-        rollback.speed_reset_pending = false;
-    } else if rollback.speed_reset_pending {
-        player.chr_ins.modules.behavior.animation_speed = 1.0;
-        rollback.speed_reset_pending = false;
-    }
-
-    if rollback.light_reapply_delay > 0 {
-        rollback.light_reapply_delay -= 1;
-    } else {
-        match rollback.light_mode {
-            1 => ensure_speffect(player, STARLIGHT_SPEFFECT_ID),
-            2 | 3 => ensure_speffect(player, LANTERN_SPEFFECT_ID),
-            _ => {}
-        }
-    }
-
-    if rollback.sentry_reveal_active {
-        ensure_speffect(player, SENTRY_TORCH_SPEFFECT_ID);
-    }
-
-    let buff_mode = rollback.buff_duration_mult;
-    if (buff_mode - 1.0).abs() > 0.01 {
-        let mut live_ptrs: HashSet<usize> = HashSet::new();
-        let mut to_update: Vec<*mut SpecialEffectEntry> = Vec::new();
-        for entry in player.chr_ins.special_effect.entries() {
-            let addr = entry as *const SpecialEffectEntry as usize;
-            live_ptrs.insert(addr);
-            if entry.duration <= 1.0 || entry.removal_timer <= 0.0 {
-                continue;
-            }
-            let is_wep_buff = entry
-                .param_data
-                .is_some_and(|p| unsafe { p.as_ref().wep_param_change() != 0 });
-            if is_wep_buff {
-                to_update.push(entry as *const SpecialEffectEntry as *mut SpecialEffectEntry);
-            }
-        }
-        rollback
-            .scaled_buff_ptrs
-            .retain(|addr| live_ptrs.contains(addr));
-
-        for ptr in to_update {
-            let addr = ptr as usize;
-            unsafe {
-                if buff_mode <= 0.01 {
-                    (*ptr).removal_timer = (*ptr).duration;
-                } else if rollback.scaled_buff_ptrs.insert(addr) {
-                    (*ptr).duration *= buff_mode;
-                    (*ptr).removal_timer = (*ptr).duration;
-                }
-            }
-        }
-    }
-}
-
 pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookResponse {
     match req {
         HookRequest::Ping => HookResponse::Pong,
-        HookRequest::GetCapabilities => HookResponse::Capabilities(collect_capabilities()),
+        HookRequest::GetCapabilities => HookResponse::Capabilities(collect_capabilities(rollback)),
         HookRequest::GetTelemetry => HookResponse::Telemetry(collect_telemetry(rollback)),
         HookRequest::QueryEventFlags(flags) => query_event_flags(flags),
         HookRequest::DumpBonfires => world::dump_bonfires(),
@@ -345,46 +106,60 @@ fn query_event_flags(flags: Vec<u32>) -> HookResponse {
     HookResponse::EventFlags(out)
 }
 
-fn collect_capabilities() -> Vec<FeatureCapability> {
+fn collect_capabilities(rollback: &RollbackManager) -> Vec<FeatureCapability> {
     let dbg_ok = dbg_flags_mut().is_some();
     let time_ok = unsafe { WorldAreaTime::instance() }.is_ok();
     let gdm_ok = unsafe { GameDataMan::instance() }.is_ok();
+    let map_dbg_ok = world::can_map_debug_flags();
+    let no_rune_ok = patch::can_no_rune_loss(rollback);
+    let fast_travel_ok = patch::can_fast_travel(rollback);
+    let dmg_ok = patch::can_damage_mult(rollback);
+    let parry_assist_ok = parry::can_parry_assist();
+    let full_parry_ok = patch::can_full_frame_parry(rollback);
+    let pickup_ok = pickup::can_auto_pickup(rollback);
 
-    let cap = |id, ok| FeatureCapability {
+    let cap = |id, ok: bool, reason: &str| FeatureCapability {
         id,
         available: ok,
-        reason: if ok {
-            None
-        } else {
-            Some("游戏尚未进入可操作状态".into())
-        },
+        reason: if ok { None } else { Some(reason.into()) },
     };
+    const WAIT_MSG: &str = "游戏尚未进入可操作状态";
+    const VER_MSG: &str = "当前游戏版本暂不支持此功能";
+    const CONFLICT_MSG: &str = "可能与其他 Mod 冲突或版本不匹配";
 
     vec![
-        cap(ids::GOD_MODE, dbg_ok),
-        cap(ids::INF_HP, true),
-        cap(ids::INF_FP, dbg_ok),
-        cap(ids::INF_STAMINA, dbg_ok),
-        cap(ids::INF_GOODS, dbg_ok),
-        cap(ids::INF_ARROWS, dbg_ok),
-        cap(ids::ONE_HIT_KILL, dbg_ok),
-        cap(ids::HORSE_NO_DEAD, dbg_ok),
-        cap(ids::DISABLE_ENEMY_AI, dbg_ok),
-        cap(ids::IMMUNE_STATUS, true),
-        cap(ids::NO_RUNE_LOSS, true),
-        cap(ids::OUTGOING_DAMAGE_MULT, true),
-        cap(ids::INCOMING_DAMAGE_MULT, true),
-        cap(ids::FREEZE_TIME, time_ok),
-        cap(ids::PLAYER_SPEED, true),
-        cap(ids::SHOW_ALL_MAPS, true),
-        cap(ids::SHOW_ALL_GRACES, true),
-        cap(ids::FORCE_FAST_TRAVEL, true),
-        cap(ids::LIGHT_MODE, true),
-        cap(ids::SENTRY_TORCH_REVEAL, true),
-        cap(ids::BUFF_DURATION_MULT, true),
-        cap(ids::RUNES, gdm_ok),
-        cap(ids::SCADUTREE_BLESSING, gdm_ok),
-        cap(ids::SPIRIT_ASH_BLESSING, gdm_ok),
+        cap(ids::GOD_MODE, true, WAIT_MSG),
+        cap(ids::INF_HP, true, WAIT_MSG),
+        cap(ids::INF_FP, dbg_ok, WAIT_MSG),
+        cap(ids::INF_STAMINA, dbg_ok, WAIT_MSG),
+        cap(ids::INF_GOODS, dbg_ok, WAIT_MSG),
+        cap(ids::INF_ARROWS, dbg_ok, WAIT_MSG),
+        cap(ids::ONE_HIT_KILL, dbg_ok, WAIT_MSG),
+        cap(ids::HORSE_NO_DEAD, dbg_ok, WAIT_MSG),
+        cap(ids::DISABLE_ENEMY_AI, dbg_ok, WAIT_MSG),
+        cap(ids::IMMUNE_STATUS, true, WAIT_MSG),
+        cap(ids::NO_RUNE_LOSS, no_rune_ok, VER_MSG),
+        cap(ids::OUTGOING_DAMAGE_MULT, dmg_ok, VER_MSG),
+        cap(ids::INCOMING_DAMAGE_MULT, dmg_ok, VER_MSG),
+        cap(ids::PARRY_ASSIST, parry_assist_ok, VER_MSG),
+        cap(ids::FULL_FRAME_PARRY, full_parry_ok, VER_MSG),
+        cap(ids::STEALTH_MODE, false, "即将支持"),
+        cap(ids::INFINITE_GREAT_RUNE, false, "即将支持"),
+        cap(ids::FREEZE_TIME, time_ok, WAIT_MSG),
+        cap(ids::PLAYER_SPEED, true, WAIT_MSG),
+        cap(ids::SHOW_ALL_MAPS, map_dbg_ok, VER_MSG),
+        cap(ids::SHOW_ALL_GRACES, map_dbg_ok, VER_MSG),
+        cap(ids::FORCE_FAST_TRAVEL, fast_travel_ok, VER_MSG),
+        cap(ids::AUTO_PICKUP, pickup_ok, CONFLICT_MSG),
+        cap(ids::AUTO_PICKUP_RANGE, pickup_ok, CONFLICT_MSG),
+        cap(ids::AUTO_PICKUP_SKIP_MINE_STONES, pickup_ok, CONFLICT_MSG),
+        cap(ids::AUTO_PICKUP_MASK, pickup_ok, CONFLICT_MSG),
+        cap(ids::LIGHT_MODE, true, WAIT_MSG),
+        cap(ids::SENTRY_TORCH_REVEAL, true, WAIT_MSG),
+        cap(ids::BUFF_DURATION_MULT, true, WAIT_MSG),
+        cap(ids::RUNES, gdm_ok, WAIT_MSG),
+        cap(ids::SCADUTREE_BLESSING, gdm_ok, WAIT_MSG),
+        cap(ids::SPIRIT_ASH_BLESSING, gdm_ok, WAIT_MSG),
     ]
 }
 
@@ -397,6 +172,8 @@ fn collect_telemetry(rollback: &RollbackManager) -> TelemetrySnapshot {
         light_mode: rollback.light_mode,
         damage_out_mult: rollback.damage_out_mult,
         damage_in_mult: rollback.damage_in_mult,
+        auto_pickup_range: rollback.auto_pickup_range,
+        auto_pickup_mask: rollback.auto_pickup_mask,
         ..Default::default()
     };
     let Some(player) = main_player_mut() else {
@@ -409,71 +186,22 @@ fn collect_telemetry(rollback: &RollbackManager) -> TelemetrySnapshot {
     let pgd = &gdm.main_player_game_data;
     // Save/warp operates on canonical map block-local coordinates, never raw Havok coordinates.
     let bp = player.block_position;
-    let live_speed = if let Some(s) = rollback.player_speed {
-        s
-    } else {
-        let live = player.chr_ins.modules.behavior.animation_speed;
-        if live.is_finite() && (0.1..=10.0).contains(&live) {
-            live
-        } else {
-            1.0
-        }
-    };
     let (time_hour, time_minute) = unsafe { WorldAreaTime::instance() }
         .map(|t| (t.clock.date.hours() as u32, t.clock.date.minutes() as u32))
         .unwrap_or((0, 0));
 
     TelemetrySnapshot {
         in_world: true,
-        hp: pgd.current_hp as i32,
-        max_hp: pgd.current_max_hp as i32,
-        fp: pgd.current_fp as i32,
-        max_fp: pgd.current_max_fp as i32,
-        stamina: pgd.current_stamina as i32,
-        max_stamina: pgd.current_max_stamina as i32,
-        level: pgd.level,
-        runes: pgd.rune_count,
-        vigor: pgd.vigor,
-        mind: pgd.mind,
-        endurance: pgd.endurance,
-        strength: pgd.strength,
-        dexterity: pgd.dexterity,
-        intelligence: pgd.intelligence,
-        faith: pgd.faith,
-        arcane: pgd.arcane,
         scadutree_blessing: pgd.scadutree_blessing,
         spirit_ash_blessing: pgd.reversed_spirit_ash,
         time_hour,
         time_minute,
         pos: [bp.x, bp.y, bp.z],
         block_id: i32::from(player.current_block_id),
-        player_speed: live_speed,
+        player_speed: rollback.current_speed(),
+        session_id: current_session_id(),
         ..base
     }
-}
-
-fn apply_light_mode(mode: u8, rollback: &mut RollbackManager) {
-    let mode = mode.min(3);
-    rollback.light_mode = mode;
-
-    if let Some(player) = main_player_mut() {
-        player.chr_ins.remove_speffect(STARLIGHT_SPEFFECT_ID);
-        player.chr_ins.remove_speffect(LANTERN_SPEFFECT_ID);
-    }
-    patch_lantern_vfx(rollback, mode == 3);
-
-    match mode {
-        0 => rollback.light_reapply_delay = 0,
-        1 => {
-            rollback.light_reapply_delay = 0;
-            if let Some(player) = main_player_mut() {
-                player.chr_ins.apply_speffect(STARLIGHT_SPEFFECT_ID, true);
-            }
-        }
-        2 | 3 => rollback.light_reapply_delay = 3,
-        _ => {}
-    }
-    log_line(&format!("LIGHT_MODE = {mode}"));
 }
 
 fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManager) -> HookResponse {
@@ -505,6 +233,16 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             flags.all_no_move = enabled;
             rollback.set_toggle_state(ids::DISABLE_ENEMY_AI, enabled);
             log_line(&format!("DISABLE_ENEMY_AI = {enabled}"));
+            HookResponse::Ack
+        }
+        (ids::GOD_MODE, FeatureValue::Bool(enabled)) => {
+            rollback.god_mode_active = enabled;
+            if let Some(player) = main_player_mut() {
+                player.chr_ins.debug_flags.set_disabled_hit(enabled);
+                rollback.god_mode_reset_pending = false;
+            }
+            rollback.set_toggle_state(ids::GOD_MODE, enabled);
+            log_line(&format!("GOD_MODE (NoHit) = {enabled}"));
             HookResponse::Ack
         }
         (ids::INF_HP, FeatureValue::Bool(enabled)) => {
@@ -540,6 +278,25 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 Err(msg) => HookResponse::Error(msg),
             }
         }
+        (ids::PARRY_ASSIST, FeatureValue::Bool(enabled)) => {
+            if enabled && !parry::can_parry_assist() {
+                return HookResponse::Error("当前游戏版本暂不支持弹反判定框".into());
+            }
+            parry::set_enabled(enabled, rollback);
+            rollback.set_toggle_state(ids::PARRY_ASSIST, enabled);
+            log_line(&format!("PARRY_ASSIST = {enabled}"));
+            HookResponse::Ack
+        }
+        (ids::FULL_FRAME_PARRY, FeatureValue::Bool(enabled)) => {
+            match parry::set_full_frame_enabled(enabled, rollback) {
+                Ok(()) => {
+                    rollback.set_toggle_state(ids::FULL_FRAME_PARRY, enabled);
+                    log_line(&format!("FULL_FRAME_PARRY = {enabled}"));
+                    HookResponse::Ack
+                }
+                Err(msg) => HookResponse::Error(msg),
+            }
+        }
         (ids::FORCE_FAST_TRAVEL, FeatureValue::Bool(enabled)) => {
             match patch::set_fast_travel(enabled, rollback) {
                 Ok(()) => {
@@ -550,13 +307,41 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 Err(msg) => HookResponse::Error(msg),
             }
         }
+        (ids::AUTO_PICKUP, FeatureValue::Bool(enabled)) => {
+            match pickup::set_enabled(enabled, rollback) {
+                Ok(()) => {
+                    rollback.set_toggle_state(ids::AUTO_PICKUP, enabled);
+                    log_line(&format!("AUTO_PICKUP = {enabled}"));
+                    HookResponse::Ack
+                }
+                Err(msg) => HookResponse::Error(msg),
+            }
+        }
+        (ids::AUTO_PICKUP_RANGE, FeatureValue::Float(range)) => {
+            pickup::set_range(range, rollback);
+            log_line(&format!("AUTO_PICKUP_RANGE = {:.2}", rollback.auto_pickup_range));
+            HookResponse::Ack
+        }
+        (ids::AUTO_PICKUP_SKIP_MINE_STONES, FeatureValue::Bool(skip)) => {
+            pickup::set_skip_mine_stones(skip, rollback);
+            rollback.set_toggle_state(ids::AUTO_PICKUP_SKIP_MINE_STONES, skip);
+            log_line(&format!("AUTO_PICKUP_SKIP_MINE_STONES = {skip}"));
+            HookResponse::Ack
+        }
+        (ids::AUTO_PICKUP_MASK, FeatureValue::Int(mask)) => {
+            pickup::set_mask(mask as u8, rollback);
+            log_line(&format!("AUTO_PICKUP_MASK = 0x{:X}", rollback.auto_pickup_mask));
+            HookResponse::Ack
+        }
         (ids::FREEZE_TIME, FeatureValue::Bool(enabled)) => {
             let Ok(time) = (unsafe { WorldAreaTime::instance_mut() }) else {
                 return HookResponse::Error("请先进入游戏世界".into());
             };
             if rollback.orig_time_multiplier.is_none() {
-                rollback.orig_time_multiplier = Some(time.time_passage_multiplier);
+                rollback.orig_time_multiplier =
+                    Some(sanitize_time_multiplier(time.time_passage_multiplier));
             }
+            rollback.time_reset_pending = false;
             rollback.freeze_time_active = enabled;
             if enabled {
                 let h = time.clock.date.hours() as u32;
@@ -565,7 +350,12 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 time.time_passage_multiplier = 0.0;
             } else {
                 rollback.locked_time = None;
-                time.time_passage_multiplier = rollback.orig_time_multiplier.unwrap_or(1.0);
+                let orig = rollback
+                    .orig_time_multiplier
+                    .take()
+                    .map(sanitize_time_multiplier)
+                    .unwrap_or(1.0);
+                time.time_passage_multiplier = orig;
             }
             rollback.set_toggle_state(ids::FREEZE_TIME, enabled);
             HookResponse::Ack
@@ -599,6 +389,9 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             HookResponse::Ack
         }
         (ids::PLAYER_SPEED, FeatureValue::Float(speed)) => {
+            if !speed.is_finite() {
+                return HookResponse::Error("参数无效".into());
+            }
             let clamped = speed.clamp(0.5, 4.0);
             let live = main_player_mut()
                 .map(|p| p.chr_ins.modules.behavior.animation_speed)
@@ -606,16 +399,25 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             if (clamped - 1.0).abs() <= 0.01 {
                 rollback.player_speed = None;
                 if let Some(player) = main_player_mut() {
-                    player.chr_ins.modules.behavior.animation_speed = 1.0;
+                    let is_mounted = player.chr_ins.modules.ride.is_mounted;
+                    reset_player_and_mount_speed(player);
                     rollback.speed_reset_pending = false;
+                    rollback.mount_speed_reset_pending = !is_mounted;
                 } else {
                     rollback.speed_reset_pending = true;
+                    rollback.mount_speed_reset_pending = true;
                 }
             } else {
                 rollback.player_speed = Some(clamped);
                 rollback.speed_reset_pending = false;
+                rollback.mount_speed_reset_pending = false;
                 if let Some(player) = main_player_mut() {
-                    player.chr_ins.modules.behavior.animation_speed = clamped;
+                    player.chr_ins.modules.behavior.animation_speed =
+                        if is_player_locomoting(player) {
+                            clamped
+                        } else {
+                            1.0
+                        };
                 }
             }
             log_line(&format!("PLAYER_SPEED = {clamped:.2} (live was {live:.2})"));
@@ -631,21 +433,31 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             if let Some(player) = main_player_mut() {
                 if enabled {
                     player.chr_ins.apply_speffect(SENTRY_TORCH_SPEFFECT_ID, true);
+                    rollback.sentry_remove_pending = false;
                 } else {
                     player.chr_ins.remove_speffect(SENTRY_TORCH_SPEFFECT_ID);
+                    rollback.sentry_remove_pending = false;
                 }
+            } else if !enabled {
+                rollback.sentry_remove_pending = true;
             }
             log_line(&format!("SENTRY_TORCH_REVEAL = {enabled}"));
             HookResponse::Ack
         }
         (ids::BUFF_DURATION_MULT, FeatureValue::Float(mult)) => {
-            let normalized = if mult <= 0.01 {
+            let normalized = if !mult.is_finite() {
+                1.0
+            } else if mult <= 0.01 {
                 0.0
             } else {
                 mult.clamp(1.0, 10.0)
             };
             rollback.buff_duration_mult = normalized;
-            rollback.scaled_buff_ptrs.clear();
+            if (normalized - 1.0).abs() <= 0.01
+                && let Some(player) = main_player_mut()
+            {
+                restore_scaled_buffs(player, rollback);
+            }
             log_line(&format!("BUFF_DURATION_MULT = {normalized}"));
             HookResponse::Ack
         }
@@ -737,7 +549,9 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
             HookResponse::Ack
         }
         ActionCommand::WarpCoords { pos } => {
-            if pos[0].abs() < 0.001 && pos[1].abs() < 0.001 && pos[2].abs() < 0.001 {
+            if !pos.iter().all(|v| v.is_finite())
+                || (pos[0].abs() < 0.001 && pos[1].abs() < 0.001 && pos[2].abs() < 0.001)
+            {
                 return HookResponse::Error("无效坐标，请重新保存位置".into());
             }
             let Some(player) = main_player_mut() else {
@@ -752,9 +566,11 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
             HookResponse::Ack
         }
         ActionCommand::WarpBlock(target) => {
-            if target.pos[0].abs() < 0.001
-                && target.pos[1].abs() < 0.001
-                && target.pos[2].abs() < 0.001
+            if !target.pos.iter().all(|v| v.is_finite())
+                || !target.angle.is_finite()
+                || (target.pos[0].abs() < 0.001
+                    && target.pos[1].abs() < 0.001
+                    && target.pos[2].abs() < 0.001)
             {
                 return HookResponse::Error("无效坐标，请重新保存位置".into());
             }
@@ -869,86 +685,16 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
                 Err(msg) => HookResponse::Error(msg),
             }
         }
+        ActionCommand::AddRunes(delta) => mutate_player_data(|pgd| {
+            pgd.rune_count = (pgd.rune_count as i64)
+                .saturating_add(delta)
+                .clamp(0, 999_999_999) as u32;
+        }),
         ActionCommand::RollbackAll => {
             rollback_all(rollback);
             HookResponse::Ack
         }
     }
-}
-
-pub fn rollback_all(rollback: &mut RollbackManager) {
-    if let Some(flags) = dbg_flags_mut() {
-        for (id, orig) in rollback.orig_dbg_flags.drain() {
-            if let Some(slot) = dbg_flag_mut(flags, id) {
-                *slot = orig;
-            }
-        }
-        if let Some((orig_no_attack, orig_no_move)) = rollback.orig_enemy_ai.take() {
-            flags.all_no_attack = orig_no_attack;
-            flags.all_no_move = orig_no_move;
-        }
-    } else {
-        rollback.orig_dbg_flags.clear();
-        rollback.orig_enemy_ai = None;
-    }
-
-    let _ = patch::set_no_rune_loss(false, rollback);
-    let _ = patch::set_fast_travel(false, rollback);
-    patch::uninstall_damage_hook(rollback);
-
-    if let Some(orig) = rollback.orig_show_all_maps.take()
-        && let Some(ptr) = world::map_debug_flag_ptr(0)
-    {
-        unsafe {
-            *ptr = orig;
-        }
-    }
-    if let Some(orig) = rollback.orig_show_all_graces.take()
-        && let Some(ptr) = world::map_debug_flag_ptr(1)
-    {
-        unsafe {
-            *ptr = orig;
-        }
-    }
-
-    rollback.freeze_time_active = false;
-    rollback.locked_time = None;
-    if let Some(orig_mult) = rollback.orig_time_multiplier.take()
-        && let Ok(time) = unsafe { WorldAreaTime::instance_mut() }
-    {
-        time.time_passage_multiplier = orig_mult;
-    }
-
-    if rollback.player_speed.take().is_some() {
-        if let Some(player) = main_player_mut() {
-            player.chr_ins.modules.behavior.animation_speed = 1.0;
-            rollback.speed_reset_pending = false;
-        } else {
-            rollback.speed_reset_pending = true;
-        }
-    }
-
-    if rollback.light_mode != 0 || rollback.orig_lantern_vfx.is_some() {
-        apply_light_mode(0, rollback);
-    }
-
-    patch::uninstall_warp_hooks(rollback);
-    rollback.rest_countdown = None;
-    rollback.light_reapply_delay = 0;
-
-    if rollback.sentry_reveal_active {
-        rollback.sentry_reveal_active = false;
-        if let Some(player) = main_player_mut() {
-            player.chr_ins.remove_speffect(SENTRY_TORCH_SPEFFECT_ID);
-        }
-    }
-
-    rollback.buff_duration_mult = 1.0;
-    rollback.scaled_buff_ptrs.clear();
-    rollback.inf_hp_active = false;
-    rollback.immune_status_active = false;
-    rollback.active_toggles.clear();
-    log_line("RollbackAll completed");
 }
 
 #[cfg(test)]

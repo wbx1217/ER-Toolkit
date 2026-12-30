@@ -7,8 +7,8 @@ use windows::Win32::Storage::FileSystem::{
     FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
-    PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows::core::PCWSTR;
 
@@ -25,7 +25,7 @@ impl PipeServer {
             CreateNamedPipeW(
                 PCWSTR(wide.as_ptr()),
                 PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 64 * 1024,
                 64 * 1024,
@@ -39,12 +39,10 @@ impl PipeServer {
 
         let server = Self { handle };
         let connected = unsafe { ConnectNamedPipe(server.handle, None) };
-        if let Err(err) = connected {
+        if connected.is_err() {
             let code = unsafe { GetLastError() };
             if code != ERROR_PIPE_CONNECTED {
-                return Err(io::Error::from_raw_os_error(
-                    err.code().0.max(0),
-                ));
+                return Err(io::Error::from_raw_os_error(code.0 as i32));
             }
         }
         Ok(server)

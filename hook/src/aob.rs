@@ -4,19 +4,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 use crate::log_line;
 
-// Verified fallback RVAs for eldenring.exe 2.7.2.0.
-const RVA_WARP_TO_BLOCK: usize = 0x5F8DD0;
-const RVA_WARP_COORD_WRITE: usize = 0x67BCCA;
-const RVA_WARP_ANGLE_WRITE: usize = 0x67BCAA;
-const RVA_MAP_DEBUG_FLAGS: usize = 0x3D74050;
-pub(crate) const RVA_MAP_ITEM_MAN: usize = 0x3D6EAE0;
-const RVA_ITEM_SPAWN: usize = 0x5618B0;
-const RVA_MSG_REPOSITORY: usize = 0x3D84588;
-const RVA_NO_RUNE_LOSS: usize = 0x5FD435;
-const RVA_NO_RUNE_ARC_LOSS: usize = 0x25E1C7;
-const RVA_CAN_FAST_TRAVEL: usize = 0x7C60A0;
-const RVA_DAMAGE_APPLY: usize = 0x448B34;
-
 pub(crate) struct ResolvedAddresses {
     pub module_base: usize,
     pub world_chr_man_static: usize,
@@ -30,7 +17,12 @@ pub(crate) struct ResolvedAddresses {
     pub no_rune_loss: usize,
     pub no_rune_arc_loss: usize,
     pub can_fast_travel: usize,
+    pub open_map_in_combat: usize,
+    pub close_map_in_combat: usize,
+    pub exec_action_button: usize,
     pub damage_apply: usize,
+    pub damage_manager: usize,
+    pub parry_eval: usize,
 }
 
 static RESOLVED: OnceLock<Option<ResolvedAddresses>> = OnceLock::new();
@@ -40,6 +32,7 @@ enum AddrMode {
     Relative {
         disp_offset: usize,
         instr_len: usize,
+        adjust: isize,
     },
 }
 
@@ -49,7 +42,6 @@ struct PatternSpec {
     mask: &'static str,
     instr_offset: isize,
     mode: AddrMode,
-    fallback_rva: usize,
 }
 
 pub(crate) fn find_pattern(haystack: &[u8], pattern: &[u8], mask: &str) -> Option<usize> {
@@ -104,11 +96,26 @@ unsafe fn find_text_section(module_base: usize) -> Option<(usize, usize)> {
             if name.starts_with(b".text\0") {
                 let vsize = *((sec + 8) as *const u32) as usize;
                 let va = *((sec + 12) as *const u32) as usize;
+                if vsize == 0 || va.checked_add(vsize).is_none() {
+                    return None;
+                }
                 return Some((va, vsize));
             }
         }
         None
     }
+}
+
+fn resolve_relative_addr(
+    instr_addr: usize,
+    disp: i32,
+    instr_len: usize,
+    adjust: isize,
+) -> Option<usize> {
+    instr_addr
+        .checked_add(instr_len)?
+        .checked_add_signed(disp as isize)?
+        .checked_add_signed(adjust)
 }
 
 fn resolve_pattern(module_base: usize, text_va: usize, text: &[u8], spec: &PatternSpec) -> usize {
@@ -120,34 +127,29 @@ fn resolve_pattern(module_base: usize, text_va: usize, text: &[u8], spec: &Patte
             AddrMode::Relative {
                 disp_offset,
                 instr_len,
+                adjust,
             } => {
-                let disp_ptr = (instr_addr + disp_offset) as *const i32;
-                let disp = unsafe { disp_ptr.read_unaligned() } as isize;
-                let next_ip = instr_addr.checked_add(instr_len)?;
-                next_ip.checked_add_signed(disp)
+                let text_end = text_va.checked_add(text.len())?;
+                if instr_rva < text_va {
+                    return None;
+                }
+                let disp_end = instr_rva.checked_add(disp_offset)?.checked_add(4)?;
+                if disp_end > text_end {
+                    return None;
+                }
+                let disp_ptr = instr_addr.checked_add(disp_offset)? as *const i32;
+                let disp = unsafe { disp_ptr.read_unaligned() };
+                resolve_relative_addr(instr_addr, disp, instr_len, adjust)
             }
         }
     });
 
     if let Some(addr) = resolved {
         let rva = addr.wrapping_sub(module_base);
-        if spec.fallback_rva != 0 && rva != spec.fallback_rva {
-            log_line(&format!(
-                "aob {}: RVA=0x{rva:X} (fallback was 0x{:X})",
-                spec.name, spec.fallback_rva
-            ));
-        } else {
-            log_line(&format!("aob {}: RVA=0x{rva:X}", spec.name));
-        }
+        log_line(&format!("aob {}: RVA=0x{rva:X}", spec.name));
         addr
-    } else if spec.fallback_rva != 0 {
-        log_line(&format!(
-            "aob {}: pattern miss, using fallback RVA=0x{:X}",
-            spec.name, spec.fallback_rva
-        ));
-        module_base + spec.fallback_rva
     } else {
-        log_line(&format!("aob {}: pattern miss, no fallback", spec.name));
+        log_line(&format!("aob {}: pattern miss (disabled)", spec.name));
         0
     }
 }
@@ -175,8 +177,8 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mode: AddrMode::Relative {
                     disp_offset: 3,
                     instr_len: 7,
+                    adjust: 0,
                 },
-                fallback_rva: 0,
             });
             let warp_to_block = r(PatternSpec {
                 name: "WarpToBlock",
@@ -186,8 +188,8 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mode: AddrMode::Relative {
                     disp_offset: 1,
                     instr_len: 5,
+                    adjust: 0,
                 },
-                fallback_rva: RVA_WARP_TO_BLOCK,
             });
             let warp_coord_write = r(PatternSpec {
                 name: "WarpCoordWrite",
@@ -195,7 +197,6 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxxx",
                 instr_offset: 0,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_WARP_COORD_WRITE,
             });
             let warp_angle_write = r(PatternSpec {
                 name: "WarpAngleWrite",
@@ -203,7 +204,6 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxxxxxx",
                 instr_offset: 0,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_WARP_ANGLE_WRITE,
             });
             let map_debug_flags = r(PatternSpec {
                 name: "MapDebugFlags",
@@ -214,11 +214,26 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 ],
                 mask: "xxx????xx????xxx????xx????xxx????xx????xxx????xx????",
                 instr_offset: 0,
+                // The matched movzx targets ShowAllGraces (+1); shift back to ShowAllMaps (+0).
                 mode: AddrMode::Relative {
                     disp_offset: 3,
                     instr_len: 7,
+                    adjust: -1,
                 },
-                fallback_rva: RVA_MAP_DEBUG_FLAGS,
+            });
+            let map_item_man = r(PatternSpec {
+                name: "MapItemMan",
+                bytes: &[
+                    0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0x41, 0xB0, 0x01, 0x8B, 0x53, 0x54, 0xE8, 0, 0,
+                    0, 0, 0x84, 0xC0,
+                ],
+                mask: "xxx????xxxxxxx????xx",
+                instr_offset: 0,
+                mode: AddrMode::Relative {
+                    disp_offset: 3,
+                    instr_len: 7,
+                    adjust: 0,
+                },
             });
             let item_spawn = r(PatternSpec {
                 name: "ItemSpawn",
@@ -228,8 +243,8 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mode: AddrMode::Relative {
                     disp_offset: 1,
                     instr_len: 5,
+                    adjust: 0,
                 },
-                fallback_rva: RVA_ITEM_SPAWN,
             });
             let msg_repository = r(PatternSpec {
                 name: "MsgRepository",
@@ -239,8 +254,8 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mode: AddrMode::Relative {
                     disp_offset: 3,
                     instr_len: 7,
+                    adjust: 0,
                 },
-                fallback_rva: RVA_MSG_REPOSITORY,
             });
             let can_fast_travel = r(PatternSpec {
                 name: "CanFastTravel",
@@ -248,7 +263,36 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxx",
                 instr_offset: 0xC,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_CAN_FAST_TRAVEL,
+            });
+            let open_map_in_combat = r(PatternSpec {
+                name: "OpenMapInCombat",
+                bytes: &[0x84, 0xC0, 0x74, 0x2E, 0xC7],
+                mask: "xxxxx",
+                instr_offset: 2,
+                mode: AddrMode::Absolute,
+            });
+            let close_map_in_combat = r(PatternSpec {
+                name: "CloseMapInCombat",
+                bytes: &[
+                    0xE8, 0, 0, 0, 0, 0x84, 0xC0, 0x75, 0, 0x38, 0x83, 0, 0, 0, 0, 0x75, 0, 0x83,
+                    0xE6, 0xFE,
+                ],
+                mask: "x????xxx?xx????x?xxx",
+                instr_offset: 0,
+                mode: AddrMode::Absolute,
+            });
+            let exec_action_button = r(PatternSpec {
+                name: "ExecActionButton",
+                bytes: &[
+                    0x48, 0x8B, 0xC4, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48,
+                    0x8D, 0x68, 0xC9, 0x48, 0x81, 0xEC, 0xF0, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x45,
+                    0xB7, 0xFE, 0xFF, 0xFF, 0xFF, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x70, 0x10,
+                    0x48, 0x89, 0x78, 0x18, 0x0F, 0x29, 0x70, 0xC8, 0x0F, 0x29, 0x78, 0xB8, 0x45,
+                    0x0F, 0xB6, 0xF1, 0x0F, 0x28, 0xFA, 0x8B, 0xF2, 0x4C, 0x8B, 0xE9,
+                ],
+                mask: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                instr_offset: 0,
+                mode: AddrMode::Absolute,
             });
             let no_rune_arc_loss = r(PatternSpec {
                 name: "NoRuneArcLoss",
@@ -256,7 +300,6 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxxxx",
                 instr_offset: 0,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_NO_RUNE_ARC_LOSS,
             });
             let no_rune_loss = r(PatternSpec {
                 name: "NoRuneLossOnDeath",
@@ -268,7 +311,6 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
                 instr_offset: 0x43,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_NO_RUNE_LOSS,
             });
             let damage_apply = r(PatternSpec {
                 name: "DamageApply",
@@ -276,7 +318,27 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mask: "xxxxxxxxx",
                 instr_offset: 2,
                 mode: AddrMode::Absolute,
-                fallback_rva: RVA_DAMAGE_APPLY,
+            });
+            let damage_manager = r(PatternSpec {
+                name: "DamageManager",
+                bytes: &[0x48, 0x3B, 0xDF, 0x0F, 0x84, 0x87, 0x01],
+                mask: "xxxxxxx",
+                instr_offset: 0x27,
+                mode: AddrMode::Relative {
+                    disp_offset: 3,
+                    instr_len: 7,
+                    adjust: 0,
+                },
+            });
+            let parry_eval = r(PatternSpec {
+                name: "ParryEval",
+                bytes: &[
+                    0x48, 0x8B, 0x41, 0x40, 0x48, 0xC1, 0xE8, 0x25, 0xA8, 0x01, 0x74, 0x09, 0xF6,
+                    0x87, 0x15, 0x01, 0x00, 0x00, 0x10, 0x74, 0x08,
+                ],
+                mask: "xxxxxxxxxxxxxxxxxxxxx",
+                instr_offset: 12,
+                mode: AddrMode::Absolute,
             });
 
             Some(ResolvedAddresses {
@@ -286,13 +348,18 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 warp_coord_write,
                 warp_angle_write,
                 map_debug_flags,
-                map_item_man: module_base + RVA_MAP_ITEM_MAN,
+                map_item_man,
                 item_spawn,
                 msg_repository,
                 no_rune_loss,
                 no_rune_arc_loss,
                 can_fast_travel,
+                open_map_in_combat,
+                close_map_in_combat,
+                exec_action_button,
                 damage_apply,
+                damage_manager,
+                parry_eval,
             })
         })
         .as_ref()
@@ -300,7 +367,7 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
 
 #[cfg(test)]
 mod tests {
-    use super::find_pattern;
+    use super::{find_pattern, resolve_relative_addr};
 
     #[test]
     fn matches_exact_and_wildcard_patterns() {
@@ -312,5 +379,38 @@ mod tests {
         assert_eq!(find_pattern(&hay, &[0x48, 0x8B, 0xFF], "xxx"), None);
         assert_eq!(find_pattern(&hay, &[], ""), None);
         assert_eq!(find_pattern(&[0x01], &[0x01, 0x02], "xx"), None);
+    }
+
+    #[test]
+    fn matches_map_item_man_pattern() {
+        let sample = [
+            0x48, 0x8B, 0x0D, 0xFC, 0x6B, 0xBB, 0x03, 0x41, 0xB0, 0x01, 0x8B, 0x53, 0x54, 0xE8,
+            0x61, 0x3E, 0x3A, 0x00, 0x84, 0xC0,
+        ];
+        assert_eq!(
+            find_pattern(
+                &sample,
+                &[
+                    0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0x41, 0xB0, 0x01, 0x8B, 0x53, 0x54, 0xE8, 0, 0,
+                    0, 0, 0x84, 0xC0,
+                ],
+                "xxx????xxxxxxx????xx",
+            ),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn adjusts_relative_target_for_map_debug_flags() {
+        let instr_addr = 0x1_409C_4E0Fusize;
+        let disp = (0x1_43D7_4051usize - (instr_addr + 7)) as i32;
+        assert_eq!(
+            resolve_relative_addr(instr_addr, disp, 7, 0),
+            Some(0x1_43D7_4051)
+        );
+        assert_eq!(
+            resolve_relative_addr(instr_addr, disp, 7, -1),
+            Some(0x1_43D7_4050)
+        );
     }
 }

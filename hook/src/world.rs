@@ -16,8 +16,15 @@ const DLC_MAP_FLAGS: &[u32] = &[62080, 62081, 62082, 62083, 62084, 82002];
 const FLAG_SEE_UNDERGROUND_GRACES: u32 = 82001;
 const FLAG_SEE_DLC_GRACES: u32 = 82002;
 
+pub(crate) fn can_map_debug_flags() -> bool {
+    aob::addresses().is_some_and(|a| a.map_debug_flags != 0)
+}
+
 pub(crate) fn map_debug_flag_ptr(offset: usize) -> Option<*mut bool> {
     let addrs = aob::addresses()?;
+    if addrs.map_debug_flags == 0 {
+        return None;
+    }
     Some((addrs.map_debug_flags + offset) as *mut bool)
 }
 
@@ -36,7 +43,7 @@ pub(crate) fn unlock_all_maps() -> Result<(), String> {
 pub(crate) fn unlock_all_graces() -> Result<(), String> {
     let flag_ids: Vec<u32> = {
         let repo =
-            unsafe { SoloParamRepository::instance() }.map_err(|_| "参数表未就绪".to_string())?;
+            unsafe { SoloParamRepository::instance() }.map_err(|_| "游戏数据尚未就绪".to_string())?;
         repo.rows::<BonfireWarpParam>()
             .filter_map(|(_, row)| {
                 let id = row.eventflag_id();
@@ -60,7 +67,7 @@ pub(crate) fn unlock_all_graces() -> Result<(), String> {
 
 pub(crate) fn dump_bonfires() -> HookResponse {
     let Ok(repo) = (unsafe { SoloParamRepository::instance() }) else {
-        return HookResponse::Error("参数表未就绪".into());
+        return HookResponse::Error("游戏数据尚未就绪".into());
     };
     let list: Vec<BonfireInfo> = repo
         .rows::<BonfireWarpParam>()
@@ -106,6 +113,10 @@ unsafe fn lookup_fmg_name(msg_repo: usize, category: u32, entry_id: u32) -> Opti
                 continue;
             }
             for r in 0..(range_count as usize) {
+                if file_size > 0 && 0x28usize.saturating_add((r + 1).saturating_mul(0x10)) > file_size
+                {
+                    break;
+                }
                 let desc = fmg + 0x28 + r * 0x10;
                 let base_idx = *(desc as *const u32);
                 let start_id = *((desc + 4) as *const u32);
@@ -119,9 +130,14 @@ unsafe fn lookup_fmg_name(msg_repo: usize, category: u32, entry_id: u32) -> Opti
                     if str_off == 0 || (file_size > 0 && str_off + 2 > file_size) {
                         continue;
                     }
+                    let max_chars = if file_size > 0 {
+                        ((file_size - str_off) / 2).min(128)
+                    } else {
+                        128
+                    };
                     let s_ptr = (fmg + str_off) as *const u16;
                     let mut len = 0usize;
-                    while len < 128 && *s_ptr.add(len) != 0 {
+                    while len < max_chars && *s_ptr.add(len) != 0 {
                         len += 1;
                     }
                     if len > 0 {
@@ -142,6 +158,9 @@ pub(crate) fn fetch_localized_names(item_ids: Vec<u32>) -> HookResponse {
     let Some(addrs) = aob::addresses() else {
         return HookResponse::LocalizedNames(Vec::new());
     };
+    if addrs.msg_repository == 0 {
+        return HookResponse::LocalizedNames(Vec::new());
+    }
     let msg_repo = unsafe { *(addrs.msg_repository as *const usize) };
     if msg_repo <= 0x10000 {
         return HookResponse::LocalizedNames(Vec::new());
@@ -185,13 +204,8 @@ pub(crate) fn spawn_item(
     ash_of_war: Option<u32>,
     infusion: u8,
 ) -> Result<(), String> {
-    if item_id == 0 || matches!(item_id, 0x101DD050 | 0x101DD051 | 0x101DC880..=0x101DC883) {
-        return Err("已拦截非法或废案物品".into());
-    }
+    er_protocol::validate_item_gib(item_id, count, upgrade).map_err(str::to_string)?;
     let category = item_id >> 28;
-    if !matches!(category, 0 | 1 | 2 | 4 | 8) {
-        return Err("不支持的物品类别".into());
-    }
 
     let (final_id, qty, aow_id) = if category == 0 {
         // Apply infusion offset only when the infused variant exists in EquipParamWeapon.
@@ -219,9 +233,12 @@ pub(crate) fn spawn_item(
     };
 
     let addrs = aob::addresses().ok_or_else(|| "游戏尚未就绪".to_string())?;
+    if addrs.map_item_man == 0 || addrs.item_spawn == 0 {
+        return Err("当前游戏版本暂不支持物品生成".into());
+    }
     let map_item_man = unsafe { *(addrs.map_item_man as *const *mut c_void) };
     if map_item_man.is_null() {
-        return Err("物品管理器未就绪".into());
+        return Err("游戏数据尚未就绪".into());
     }
 
     let info = ItemSpawnInfo {

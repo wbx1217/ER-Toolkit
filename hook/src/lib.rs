@@ -1,6 +1,9 @@
 mod aob;
+mod modifiers;
 mod ops;
+mod parry;
 mod patch;
+mod pickup;
 mod pipe;
 mod rollback;
 mod world;
@@ -30,6 +33,7 @@ struct SendHandle(#[allow(dead_code)] RecurringTaskHandle<FD4TaskData>);
 unsafe impl Send for SendHandle {}
 unsafe impl Sync for SendHandle {}
 static TASK_GUARD: OnceLock<SendHandle> = OnceLock::new();
+static DRAW_TASK_GUARD: OnceLock<SendHandle> = OnceLock::new();
 
 fn log_path() -> std::path::PathBuf {
     std::env::temp_dir().join("er_hook.log")
@@ -67,10 +71,12 @@ fn log_raw(msg: &str) {
     }
 }
 
+type QueuedRequest = (HookRequest, mpsc::Sender<HookResponse>, Option<Arc<AtomicBool>>);
+
 struct MainThreadDispatcher {
     // Lock-free idle fast path: checked in FrameEnd before touching any mutex or game memory.
     has_work: AtomicBool,
-    queue: Mutex<VecDeque<(HookRequest, mpsc::Sender<HookResponse>)>>,
+    queue: Mutex<VecDeque<QueuedRequest>>,
 }
 
 impl MainThreadDispatcher {
@@ -81,23 +87,34 @@ impl MainThreadDispatcher {
         }
     }
 
-    fn dispatch(&self, req: HookRequest, timeout: Duration) -> HookResponse {
+    fn dispatch(&self, req: HookRequest, timeout: Duration, cancel_on_timeout: bool) -> HookResponse {
         let (tx, rx) = mpsc::channel();
+        let cancel = cancel_on_timeout.then(|| Arc::new(AtomicBool::new(false)));
         {
             let mut q = match self.queue.lock() {
                 Ok(g) => g,
-                Err(_) => return HookResponse::Error("主线程调度异常".into()),
+                Err(_) => return HookResponse::Error("游戏暂未响应，请稍后重试".into()),
             };
-            q.push_back((req, tx));
+            q.push_back((req, tx, cancel.clone()));
             self.has_work.store(true, Ordering::Release);
         }
         match rx.recv_timeout(timeout) {
             Ok(resp) => resp,
-            Err(_) => HookResponse::Error("游戏响应超时，请稍后重试".into()),
+            Err(_) => {
+                if let Some(flag) = cancel {
+                    flag.store(true, Ordering::Release);
+                }
+                HookResponse::Error("游戏响应超时，请稍后重试".into())
+            }
         }
     }
 
-    fn run_frame(&self, rollback: &mut RollbackManager) {
+    fn drain_and_process(
+        &self,
+        rollback: &mut RollbackManager,
+        mut handler: impl FnMut(HookRequest, &mut RollbackManager) -> HookResponse,
+        tick_continuous: impl FnOnce(&mut RollbackManager),
+    ) {
         if !self.has_work.load(Ordering::Acquire) {
             return;
         }
@@ -107,12 +124,15 @@ impl MainThreadDispatcher {
             Err(_) => return,
         };
 
-        for (req, tx) in pending {
-            let resp = ops::handle_request(req, rollback);
+        for (req, tx, cancel) in pending {
+            if cancel.as_ref().is_some_and(|c| c.load(Ordering::Acquire)) {
+                continue;
+            }
+            let resp = handler(req, rollback);
             let _ = tx.send(resp);
         }
 
-        ops::apply_continuous_modifiers(rollback);
+        tick_continuous(rollback);
 
         // Hold queue lock while updating has_work so concurrent pushes cannot be lost.
         let has_cont = rollback.has_continuous_work();
@@ -120,6 +140,14 @@ impl MainThreadDispatcher {
             self.has_work
                 .store(has_cont || !q.is_empty(), Ordering::Release);
         }
+    }
+
+    fn run_frame(&self, rollback: &mut RollbackManager) {
+        self.drain_and_process(
+            rollback,
+            ops::handle_request,
+            modifiers::apply_continuous_modifiers,
+        );
     }
 }
 
@@ -146,7 +174,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
                     break;
                 }
             };
-            let resp = dispatcher.dispatch(req, Duration::from_secs(2));
+            let resp = dispatcher.dispatch(req, Duration::from_secs(2), true);
             if let Err(e) = er_protocol::write_frame(&mut pipe, &resp) {
                 log_line(&format!("pipe write error: {e}"));
                 break;
@@ -156,6 +184,7 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
         let _ = dispatcher.dispatch(
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
             Duration::from_secs(2),
+            false,
         );
         log_line("rollback complete; awaiting next client");
     }
@@ -183,7 +212,15 @@ fn bootstrap() {
     );
     let _ = TASK_GUARD.set(SendHandle(handle));
 
-    log_line("FrameEnd task registered (idle fast path active)");
+    let draw_handle = cs_task.run_recurring(
+        |_data: &FD4TaskData| {
+            parry::tick_post_physics();
+        },
+        CSTaskGroupIndex::ChrIns_PostPhysics,
+    );
+    let _ = DRAW_TASK_GUARD.set(SendHandle(draw_handle));
+
+    log_line("FrameEnd and ChrIns_PostPhysics tasks registered (idle fast path active)");
     run_pipe_server(dispatcher);
 }
 
@@ -203,4 +240,45 @@ pub extern "system" fn DllMain(
             .spawn(bootstrap);
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatcher_skips_cancelled_timeout_and_keeps_rollback() {
+        let dispatcher = MainThreadDispatcher::new();
+        let mut rollback = RollbackManager::default();
+        let mut seen = Vec::new();
+
+        let resp_cancelled = dispatcher.dispatch(
+            HookRequest::Ping,
+            Duration::from_millis(10),
+            true,
+        );
+        assert!(matches!(resp_cancelled, HookResponse::Error(_)));
+
+        let resp_kept = dispatcher.dispatch(
+            HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
+            Duration::from_millis(10),
+            false,
+        );
+        assert!(matches!(resp_kept, HookResponse::Error(_)));
+
+        dispatcher.drain_and_process(
+            &mut rollback,
+            |req, _| {
+                seen.push(req);
+                HookResponse::Ack
+            },
+            |_| {},
+        );
+
+        assert_eq!(seen.len(), 1);
+        assert!(matches!(
+            seen[0],
+            HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll)
+        ));
+    }
 }
