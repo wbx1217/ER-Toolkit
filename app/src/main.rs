@@ -2,6 +2,7 @@ mod assets;
 mod catalog;
 mod config;
 mod hotkeys;
+mod hud;
 mod ipc;
 mod launcher;
 mod panels;

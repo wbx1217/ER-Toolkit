@@ -3,12 +3,15 @@ use std::time::Duration;
 use er_protocol::ActionCommand;
 use er_trainer_core::FeatureRegistry;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::config::HUD_LAYOUT_FIELDS;
 
 use crate::hotkeys::HotkeyMode;
 use crate::launcher::{self, LaunchMode};
@@ -882,6 +885,654 @@ impl AppShell {
             body,
             p,
             |this, _| this.pending_night_boss = None,
+            cx,
+        )
+    }
+
+    pub(super) fn hud_config_modal(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = &self.hud_cfg;
+        let drag_mode = self.hud_drag_mode;
+
+        let mut op_seg = segmented_shell(p);
+        for pct in [100u8, 90, 80, 70, 60, 50] {
+            let ent = cx.entity().clone();
+            op_seg = op_seg.child(seg_item(
+                ("hud-op", pct as usize),
+                match pct {
+                    100 => "100%",
+                    90 => "90%",
+                    80 => "80%",
+                    70 => "70%",
+                    60 => "60%",
+                    _ => "50%",
+                },
+                cfg.opacity == pct,
+                true,
+                p,
+                move |cx| {
+                    ent.update(cx, |this, cx| {
+                        this.hud_cfg.opacity = pct;
+                        this.sync_hud(cx);
+                        this.persist_config();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+
+        let mut scale_seg = segmented_shell(p);
+        for sc in [80u8, 90, 100, 115, 130] {
+            let ent = cx.entity().clone();
+            scale_seg = scale_seg.child(seg_item(
+                ("hud-sc", sc as usize),
+                match sc {
+                    80 => "80%",
+                    90 => "90%",
+                    100 => "100%",
+                    115 => "115%",
+                    _ => "130%",
+                },
+                cfg.scale == sc,
+                true,
+                p,
+                move |cx| {
+                    ent.update(cx, |this, cx| {
+                        this.hud_cfg.scale = sc;
+                        this.sync_hud(cx);
+                        this.persist_config();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+
+        let mut hz_seg = segmented_shell(p);
+        for (hz, lbl) in [(15u8, "15Hz"), (20, "20Hz"), (30, "30Hz")] {
+            let ent = cx.entity().clone();
+            hz_seg = hz_seg.child(seg_item(
+                ("hud-hz", hz as usize),
+                lbl,
+                cfg.poll_hz == hz,
+                true,
+                p,
+                move |cx| {
+                    ent.update(cx, |this, cx| {
+                        this.hud_cfg.poll_hz = hz;
+                        this.client.set_hud_poll_hz(hz);
+                        this.sync_hud(cx);
+                        this.persist_config();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+
+        let flag_chip = |id: &'static str,
+                         lbl: &'static str,
+                         checked: bool,
+                         on_tap: fn(&mut AppShell)| {
+            div()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .h(px(28.0))
+                .px(px(8.0))
+                .rounded_md()
+                .border_1()
+                .border_color(if checked {
+                    rgba(0x00000000).into()
+                } else {
+                    p.border
+                })
+                .bg(if checked {
+                    p.active_cell_bg
+                } else {
+                    p.surface
+                })
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .hover(|s| {
+                    s.bg(if checked {
+                        p.active_cell_hover
+                    } else {
+                        p.surface_hover
+                    })
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    on_tap(this);
+                    this.sync_hud(cx);
+                    this.persist_config();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(7.0))
+                        .rounded_full()
+                        .bg(if checked { p.green } else { p.border_strong }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(if checked {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if checked { p.text } else { p.text_secondary })
+                        .truncate()
+                        .child(lbl),
+                )
+        };
+
+        let flag_pair = |a: AnyElement, b: AnyElement| {
+            div().w_full().flex().gap(px(5.0)).child(a).child(b)
+        };
+
+        let ent_drag = cx.entity().clone();
+        let ent_reset = cx.entity().clone();
+        let ent_done = cx.entity().clone();
+
+        let pos_label = match cfg.pos_rel {
+            Some((rx, ry)) => format!("自定义位置 ({:.0}%, {:.0}%)", rx * 100.0, ry * 100.0),
+            None => "默认右上角".to_string(),
+        };
+
+        let mut tab_seg = segmented_shell(p);
+        for (tab_idx, lbl) in [(0u8, "常规与开关"), (1u8, "参数微调")] {
+            let ent = cx.entity().clone();
+            tab_seg = tab_seg.child(seg_item(
+                ("hud-cfg-tab", tab_idx as usize),
+                lbl,
+                self.hud_cfg_tab == tab_idx,
+                true,
+                p,
+                move |cx| {
+                    ent.update(cx, |this, cx| {
+                        this.hud_cfg_tab = tab_idx;
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+
+        let pos_bar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py(px(8.0))
+            .rounded_md()
+            .bg(p.bg)
+            .border_1()
+            .border_color(p.border_subtle)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text)
+                            .child("悬浮窗定位"),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(pos_label)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(action_btn(
+                        "hud-reset-pos",
+                        Some(IconName::RotateCcw),
+                        "重置右上角",
+                        cfg.pos_rel.is_some(),
+                        p,
+                        move |cx| {
+                            ent_reset.update(cx, |this, cx| {
+                                this.hud_cfg.pos_rel = None;
+                                this.sync_hud(cx);
+                                this.persist_config();
+                                this.client.show_toast("已重置敌情面板到右上角");
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(
+                        div()
+                            .id("hud-drag-toggle-btn")
+                            .px(px(10.0))
+                            .py(px(4.5))
+                            .rounded_md()
+                            .bg(if drag_mode { p.accent } else { p.surface })
+                            .border_1()
+                            .border_color(if drag_mode { p.accent } else { p.border })
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if drag_mode { p.primary_fg } else { p.text })
+                            .hover(|s| {
+                                s.bg(if drag_mode {
+                                    p.accent_hover
+                                } else {
+                                    p.surface_hover
+                                })
+                            })
+                            .on_click(move |_, _, cx| {
+                                ent_drag.update(cx, |this, cx| {
+                                    this.set_hud_drag_mode(!this.hud_drag_mode, cx);
+                                });
+                            })
+                            .child(if drag_mode {
+                                "锁定位置"
+                            } else {
+                                "解锁拖拽定位"
+                            }),
+                    ),
+            );
+
+        let tab_content: AnyElement = if self.hud_cfg_tab == 0 {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div().text_xs().text_color(p.text_secondary).child("透明度"),
+                                )
+                                .child(op_seg),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_secondary)
+                                        .child("缩放比例"),
+                                )
+                                .child(scale_seg),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_secondary)
+                                        .child("采样频率"),
+                                )
+                                .child(hz_seg),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.text_secondary)
+                                .child("状态条"),
+                        )
+                        .child(flag_pair(
+                            flag_chip("hcfg-hp", "生命条 (HP)", cfg.show_hp, |s| {
+                                s.hud_cfg.show_hp = !s.hud_cfg.show_hp;
+                            })
+                            .into_any_element(),
+                            flag_chip("hcfg-fp", "专注条 (FP)", cfg.show_fp, |s| {
+                                s.hud_cfg.show_fp = !s.hud_cfg.show_fp;
+                            })
+                            .into_any_element(),
+                        ))
+                        .child(flag_pair(
+                            flag_chip("hcfg-stamina", "精力条 (SP)", cfg.show_stamina, |s| {
+                                s.hud_cfg.show_stamina = !s.hud_cfg.show_stamina;
+                            })
+                            .into_any_element(),
+                            flag_chip("hcfg-stagger", "失衡韧性条", cfg.show_stagger, |s| {
+                                s.hud_cfg.show_stagger = !s.hud_cfg.show_stagger;
+                            })
+                            .into_any_element(),
+                        ))
+                        .child(flag_pair(
+                            flag_chip(
+                                "hcfg-stagger-tmr",
+                                "回韧倒计时",
+                                cfg.show_stagger_timer,
+                                |s| s.hud_cfg.show_stagger_timer = !s.hud_cfg.show_stagger_timer,
+                            )
+                            .into_any_element(),
+                            flag_chip("hcfg-hide-txt", "隐藏条内数字", cfg.hide_bar_text, |s| {
+                                s.hud_cfg.hide_bar_text = !s.hud_cfg.hide_bar_text;
+                            })
+                            .into_any_element(),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.text_secondary)
+                                .child("抗性与异常"),
+                        )
+                        .child(flag_pair(
+                            flag_chip("hcfg-dmg", "8 项抗性网格", cfg.show_dmg_grid, |s| {
+                                s.hud_cfg.show_dmg_grid = !s.hud_cfg.show_dmg_grid;
+                            })
+                            .into_any_element(),
+                            flag_chip(
+                                "hcfg-dyn",
+                                "实时修正抗性",
+                                cfg.use_dynamic_mults,
+                                |s| s.hud_cfg.use_dynamic_mults = !s.hud_cfg.use_dynamic_mults,
+                            )
+                            .into_any_element(),
+                        ))
+                        .child(flag_pair(
+                            flag_chip(
+                                "hcfg-best",
+                                "推荐异常图标",
+                                cfg.show_best_effects,
+                                |s| s.hud_cfg.show_best_effects = !s.hud_cfg.show_best_effects,
+                            )
+                            .into_any_element(),
+                            flag_chip(
+                                "hcfg-imm",
+                                "免疫异常图标",
+                                cfg.show_immune_effects,
+                                |s| {
+                                    s.hud_cfg.show_immune_effects =
+                                        !s.hud_cfg.show_immune_effects;
+                                },
+                            )
+                            .into_any_element(),
+                        ))
+                        .child(flag_pair(
+                            flag_chip(
+                                "hcfg-eff-bars",
+                                "实时异常积累条",
+                                cfg.show_effect_bars,
+                                |s| s.hud_cfg.show_effect_bars = !s.hud_cfg.show_effect_bars,
+                            )
+                            .into_any_element(),
+                            flag_chip(
+                                "hcfg-hide-bm",
+                                "小怪隐藏咒死/发狂",
+                                cfg.hide_blight_madness,
+                                |s| {
+                                    s.hud_cfg.hide_blight_madness =
+                                        !s.hud_cfg.hide_blight_madness;
+                                },
+                            )
+                            .into_any_element(),
+                        )),
+                )
+                .into_any_element()
+        } else {
+            let mut param_rows = div().flex().flex_col().gap(px(5.0));
+            for chunk_idx in (0..HUD_LAYOUT_FIELDS.len()).step_by(2) {
+                let mut row = div().w_full().flex().gap(px(8.0));
+                for offset in 0..2 {
+                    let f_idx = chunk_idx + offset;
+                    if let (Some(spec), Some(inp)) = (
+                        HUD_LAYOUT_FIELDS.get(f_idx),
+                        self.hud_layout_inputs.get(f_idx),
+                    ) {
+                        let step = spec.step;
+                        row = row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(4.0))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded_md()
+                                .bg(p.bg)
+                                .border_1()
+                                .border_color(p.border_subtle)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_secondary)
+                                        .truncate()
+                                        .child(spec.label),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .id(("hlay-dec", f_idx))
+                                                .w(px(20.0))
+                                                .h(px(22.0))
+                                                .rounded_sm()
+                                                .bg(p.surface)
+                                                .border_1()
+                                                .border_color(p.border)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .text_color(p.text)
+                                                .hover(|s| s.bg(p.surface_hover))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.step_hud_layout_field(
+                                                            f_idx, -step, window, cx,
+                                                        );
+                                                    },
+                                                ))
+                                                .child("−"),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px(52.0))
+                                                .child(Input::new(inp).with_size(Size::Small)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("hlay-inc", f_idx))
+                                                .w(px(20.0))
+                                                .h(px(22.0))
+                                                .rounded_sm()
+                                                .bg(p.surface)
+                                                .border_1()
+                                                .border_color(p.border)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .text_color(p.text)
+                                                .hover(|s| s.bg(p.surface_hover))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.step_hud_layout_field(
+                                                            f_idx, step, window, cx,
+                                                        );
+                                                    },
+                                                ))
+                                                .child("+"),
+                                        ),
+                                ),
+                        );
+                    } else {
+                        row = row.child(div().flex_1());
+                    }
+                }
+                param_rows = param_rows.child(row);
+            }
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child("修改立即生效（建议先点上方解锁拖拽预览）"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .id("hlay-copy-btn")
+                                        .px(px(8.0))
+                                        .py(px(3.5))
+                                        .rounded_md()
+                                        .bg(p.surface)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .hover(|s| s.bg(p.surface_hover))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let summary = this.hud_cfg.layout.summary_text(
+                                                this.hud_cfg.scale,
+                                                this.hud_cfg.opacity,
+                                            );
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                summary,
+                                            ));
+                                            this.client.show_toast("已复制当前参数到剪贴板");
+                                            cx.notify();
+                                        }))
+                                        .child("复制参数"),
+                                )
+                                .child(
+                                    div()
+                                        .id("hlay-reset-btn")
+                                        .px(px(8.0))
+                                        .py(px(3.5))
+                                        .rounded_md()
+                                        .bg(p.surface)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .hover(|s| s.bg(p.surface_hover))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.reset_hud_layout(window, cx);
+                                        }))
+                                        .child("恢复默认"),
+                                ),
+                        ),
+                )
+                .child(param_rows)
+                .into_any_element()
+        };
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .max_h(px(460.0))
+                    .overflow_y_scrollbar()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(pos_bar)
+                    .child(div().flex().items_center().child(tab_seg))
+                    .child(tab_content),
+            )
+            .child(
+                div()
+                    .rounded_bl(px(7.0))
+                    .rounded_br(px(7.0))
+                    .px_4()
+                    .py(px(9.0))
+                    .bg(p.sidebar)
+                    .border_t_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child("无锁定、切屏或回到主界面时自动隐藏"),
+                    )
+                    .child(
+                        div()
+                            .id("hcfg-done-btn")
+                            .px(px(12.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(p.accent)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.primary_fg)
+                            .hover(|s| s.bg(p.accent_hover))
+                            .on_click(move |_, _, cx| {
+                                ent_done.update(cx, |this, cx| {
+                                    if this.hud_drag_mode {
+                                        this.set_hud_drag_mode(false, cx);
+                                    }
+                                    this.show_hud_cfg_modal = false;
+                                    cx.notify();
+                                });
+                            })
+                            .child("完成"),
+                    ),
+            );
+
+        self.modal_backdrop(
+            "hud-cfg-modal",
+            560.0,
+            IconName::Settings,
+            p.accent,
+            "敌情面板设置",
+            body,
+            p,
+            |this, cx| {
+                if this.hud_drag_mode {
+                    this.set_hud_drag_mode(false, cx);
+                }
+                this.show_hud_cfg_modal = false;
+            },
             cx,
         )
     }

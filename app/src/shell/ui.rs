@@ -508,18 +508,6 @@ pub fn unavailable_badge(label: &'static str, p: Palette) -> impl IntoElement {
         .child(label)
 }
 
-pub fn reserved_badge(p: Palette) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .px(px(4.0))
-        .py(px(0.5))
-        .rounded_sm()
-        .bg(p.track)
-        .text_xs()
-        .text_color(p.muted)
-        .child("预留")
-}
-
 #[derive(Clone, Copy)]
 pub struct CellEdges {
     pub half: bool,
@@ -648,10 +636,8 @@ pub fn whole_cell_toggle(
                 .truncate()
                 .child(label),
         );
-    match badge_kind {
-        Some(ToggleBadge::Unavailable) => left = left.child(unavailable_badge("不可用", p)),
-        Some(ToggleBadge::Reserved) => left = left.child(reserved_badge(p)),
-        None => {}
+    if let Some(ToggleBadge::Unavailable) = badge_kind {
+        left = left.child(unavailable_badge("不可用", p));
     }
     if let Some(hk) = hotkey {
         left = left.child(kbd_badge(hk, p));
@@ -714,7 +700,6 @@ pub fn whole_cell_toggle(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToggleBadge {
     Unavailable,
-    Reserved,
 }
 
 pub fn toggle_row(

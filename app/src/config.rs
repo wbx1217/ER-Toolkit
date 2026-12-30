@@ -42,6 +42,240 @@ fn parse_pos(v: &str) -> Option<([f32; 3], i32)> {
     }
 }
 
+fn parse_screen_pos(v: &str) -> Option<(i32, i32)> {
+    let (xs, ys) = v.split_once(',')?;
+    let x = xs.parse::<i32>().ok()?;
+    let y = ys.parse::<i32>().ok()?;
+    (x > -10000 && y > -10000).then_some((x, y))
+}
+
+fn parse_rel_pos(v: &str) -> Option<(f32, f32)> {
+    let (xs, ys) = v.split_once(',')?;
+    let x = xs.parse::<f32>().ok()?;
+    let y = ys.parse::<f32>().ok()?;
+    if x.is_finite() && y.is_finite() {
+        Some((x.clamp(0.0, 0.98), y.clamp(0.0, 0.98)))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudLayout {
+    pub bar_w: f32,
+    pub bar_h: f32,
+    pub bar_gap: f32,
+    pub section_gap: f32,
+    pub bar_font_sz: f32,
+    pub timer_font_sz: f32,
+    pub text_opacity: f32,
+    pub dmg_icon_sz: f32,
+    pub dmg_gap: f32,
+    pub col_gap: f32,
+    pub dmg_font_sz: f32,
+    pub dmg_inset_r: f32,
+    pub dmg_inset_b: f32,
+    pub status_icon_sz: f32,
+    pub effect_bar_h: f32,
+    pub effect_icon_sz: f32,
+    pub effect_icon_gap: f32,
+}
+
+impl Default for HudLayout {
+    fn default() -> Self {
+        // User-tuned baseline normalized from scale=115% to 100% (x1.15);
+        // text_opacity stays a raw percentage.
+        Self {
+            bar_w: 290.0,
+            bar_h: 26.5,
+            bar_gap: -0.6,
+            section_gap: 0.0,
+            bar_font_sz: 12.7,
+            timer_font_sz: 12.7,
+            text_opacity: 65.0,
+            dmg_icon_sz: 34.5,
+            dmg_gap: 0.6,
+            col_gap: 2.3,
+            dmg_font_sz: 8.6,
+            dmg_inset_r: 3.5,
+            dmg_inset_b: 4.0,
+            status_icon_sz: 32.2,
+            effect_bar_h: 28.8,
+            effect_icon_sz: 29.9,
+            effect_icon_gap: -3.5,
+        }
+    }
+}
+
+pub struct LayoutFieldSpec {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub get: fn(&HudLayout) -> f32,
+    pub set: fn(&mut HudLayout, f32),
+}
+
+pub const HUD_LAYOUT_FIELDS: &[LayoutFieldSpec] = &[
+    LayoutFieldSpec { key: "bar_w", label: "长条宽度", min: 160.0, max: 480.0, step: 4.0, get: |l| l.bar_w, set: |l, v| l.bar_w = v },
+    LayoutFieldSpec { key: "bar_h", label: "状态条高度", min: 14.0, max: 48.0, step: 1.0, get: |l| l.bar_h, set: |l, v| l.bar_h = v },
+    LayoutFieldSpec { key: "bar_gap", label: "长条间距", min: -4.0, max: 12.0, step: 0.5, get: |l| l.bar_gap, set: |l, v| l.bar_gap = v },
+    LayoutFieldSpec { key: "section_gap", label: "区块间距", min: 0.0, max: 16.0, step: 0.5, get: |l| l.section_gap, set: |l, v| l.section_gap = v },
+    LayoutFieldSpec { key: "bar_font_sz", label: "条内字号", min: 7.0, max: 22.0, step: 0.5, get: |l| l.bar_font_sz, set: |l, v| l.bar_font_sz = v },
+    LayoutFieldSpec { key: "timer_font_sz", label: "回韧字号", min: 7.0, max: 20.0, step: 0.5, get: |l| l.timer_font_sz, set: |l, v| l.timer_font_sz = v },
+    LayoutFieldSpec { key: "text_opacity", label: "文字不透明%", min: 30.0, max: 100.0, step: 5.0, get: |l| l.text_opacity, set: |l, v| l.text_opacity = v },
+    LayoutFieldSpec { key: "dmg_icon_sz", label: "抗性图标", min: 18.0, max: 56.0, step: 1.0, get: |l| l.dmg_icon_sz, set: |l, v| l.dmg_icon_sz = v },
+    LayoutFieldSpec { key: "dmg_gap", label: "抗性间距", min: 0.0, max: 10.0, step: 0.5, get: |l| l.dmg_gap, set: |l, v| l.dmg_gap = v },
+    LayoutFieldSpec { key: "col_gap", label: "抗性与条间距", min: 0.0, max: 24.0, step: 1.0, get: |l| l.col_gap, set: |l, v| l.col_gap = v },
+    LayoutFieldSpec { key: "dmg_font_sz", label: "抗性字号", min: 6.0, max: 16.0, step: 0.5, get: |l| l.dmg_font_sz, set: |l, v| l.dmg_font_sz = v },
+    LayoutFieldSpec { key: "dmg_inset_r", label: "抗性字右边距", min: 0.0, max: 12.0, step: 0.5, get: |l| l.dmg_inset_r, set: |l, v| l.dmg_inset_r = v },
+    LayoutFieldSpec { key: "dmg_inset_b", label: "抗性字底边距", min: 0.0, max: 12.0, step: 0.5, get: |l| l.dmg_inset_b, set: |l, v| l.dmg_inset_b = v },
+    LayoutFieldSpec { key: "status_icon_sz", label: "异常图标大小", min: 14.0, max: 48.0, step: 1.0, get: |l| l.status_icon_sz, set: |l, v| l.status_icon_sz = v },
+    LayoutFieldSpec { key: "effect_bar_h", label: "异常条高度", min: 14.0, max: 48.0, step: 1.0, get: |l| l.effect_bar_h, set: |l, v| l.effect_bar_h = v },
+    LayoutFieldSpec { key: "effect_icon_sz", label: "异常条图标", min: 16.0, max: 52.0, step: 1.0, get: |l| l.effect_icon_sz, set: |l, v| l.effect_icon_sz = v },
+    LayoutFieldSpec { key: "effect_icon_gap", label: "图标与条间距", min: -6.0, max: 12.0, step: 0.5, get: |l| l.effect_icon_gap, set: |l, v| l.effect_icon_gap = v },
+];
+
+impl HudLayout {
+    pub fn format_val(v: f32) -> String {
+        let rounded = (v * 10.0).round() / 10.0;
+        let s = format!("{rounded:.1}");
+        s.strip_suffix(".0").unwrap_or(&s).to_string()
+    }
+
+    pub fn to_kv_csv(self) -> String {
+        HUD_LAYOUT_FIELDS
+            .iter()
+            .map(|f| format!("{}={}", f.key, Self::format_val((f.get)(&self))))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn apply_kv_csv(&mut self, csv: &str) {
+        for tok in csv.split(',').filter(|s| !s.is_empty()) {
+            let Some((k, v)) = tok.split_once('=') else {
+                continue;
+            };
+            let Ok(num) = v.trim().parse::<f32>() else {
+                continue;
+            };
+            if !num.is_finite() {
+                continue;
+            }
+            if let Some(spec) = HUD_LAYOUT_FIELDS.iter().find(|f| f.key == k) {
+                (spec.set)(self, num.clamp(spec.min, spec.max));
+            }
+        }
+    }
+
+    pub fn summary_text(&self, scale: u8, opacity: u8) -> String {
+        let mut lines = vec![format!("scale={scale}%, opacity={opacity}%")];
+        for f in HUD_LAYOUT_FIELDS {
+            lines.push(format!("{}={}", f.key, Self::format_val((f.get)(self))));
+        }
+        lines.join(", ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudConfig {
+    pub enabled: bool,
+    pub pos_rel: Option<(f32, f32)>,
+    pub opacity: u8,
+    pub scale: u8,
+    pub poll_hz: u8,
+    pub show_hp: bool,
+    pub show_fp: bool,
+    pub show_stamina: bool,
+    pub show_stagger: bool,
+    pub show_stagger_timer: bool,
+    pub show_dmg_grid: bool,
+    pub use_dynamic_mults: bool,
+    pub show_best_effects: bool,
+    pub show_immune_effects: bool,
+    pub show_effect_bars: bool,
+    pub hide_blight_madness: bool,
+    pub hide_bar_text: bool,
+    pub layout: HudLayout,
+}
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            pos_rel: None,
+            opacity: 100,
+            scale: 100,
+            poll_hz: 20,
+            show_hp: true,
+            show_fp: true,
+            show_stamina: true,
+            show_stagger: true,
+            show_stagger_timer: true,
+            show_dmg_grid: true,
+            use_dynamic_mults: true,
+            show_best_effects: true,
+            show_immune_effects: true,
+            show_effect_bars: true,
+            hide_blight_madness: false,
+            hide_bar_text: false,
+            layout: HudLayout::default(),
+        }
+    }
+}
+
+impl HudConfig {
+    fn flags_csv(&self) -> String {
+        let mut flags = Vec::new();
+        if self.show_hp { flags.push("hp"); }
+        if self.show_fp { flags.push("fp"); }
+        if self.show_stamina { flags.push("stamina"); }
+        if self.show_stagger { flags.push("stagger"); }
+        if self.show_stagger_timer { flags.push("stagger_timer"); }
+        if self.show_dmg_grid { flags.push("dmg_grid"); }
+        if self.use_dynamic_mults { flags.push("dynamic_mults"); }
+        if self.show_best_effects { flags.push("best_effects"); }
+        if self.show_immune_effects { flags.push("immune_effects"); }
+        if self.show_effect_bars { flags.push("effect_bars"); }
+        if self.hide_blight_madness { flags.push("hide_blight_madness"); }
+        if self.hide_bar_text { flags.push("hide_bar_text"); }
+        flags.join(",")
+    }
+
+    fn apply_flags_csv(&mut self, csv: &str) {
+        self.show_hp = false;
+        self.show_fp = false;
+        self.show_stamina = false;
+        self.show_stagger = false;
+        self.show_stagger_timer = false;
+        self.show_dmg_grid = false;
+        self.use_dynamic_mults = false;
+        self.show_best_effects = false;
+        self.show_immune_effects = false;
+        self.show_effect_bars = false;
+        self.hide_blight_madness = false;
+        self.hide_bar_text = false;
+        for tok in csv.split(',').filter(|s| !s.is_empty()) {
+            match tok {
+                "hp" => self.show_hp = true,
+                "fp" => self.show_fp = true,
+                "stamina" => self.show_stamina = true,
+                "stagger" => self.show_stagger = true,
+                "stagger_timer" => self.show_stagger_timer = true,
+                "dmg_grid" => self.show_dmg_grid = true,
+                "dynamic_mults" => self.use_dynamic_mults = true,
+                "best_effects" => self.show_best_effects = true,
+                "immune_effects" => self.show_immune_effects = true,
+                "effect_bars" => self.show_effect_bars = true,
+                "hide_blight_madness" => self.hide_blight_madness = true,
+                "hide_bar_text" => self.hide_bar_text = true,
+                _ => {}
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub hidden_modules: HashSet<String>,
@@ -59,6 +293,8 @@ pub struct AppConfig {
     pub hotkey_mode: String,
     pub launch_mode: String,
     pub launch_custom_path: String,
+    pub mini_pos: Option<(i32, i32)>,
+    pub hud: HudConfig,
 }
 
 impl Default for AppConfig {
@@ -79,6 +315,8 @@ impl Default for AppConfig {
             hotkey_mode: "alt".to_string(),
             launch_mode: "me3".to_string(),
             launch_custom_path: String::new(),
+            mini_pos: None,
+            hud: HudConfig::default(),
         }
     }
 }
@@ -170,6 +408,29 @@ impl AppConfig {
                 "hotkeys" => cfg.hotkey_mode = v.to_lowercase(),
                 "launch_mode" => cfg.launch_mode = v.to_lowercase(),
                 "launch_custom" => cfg.launch_custom_path = v.to_string(),
+                "mini_pos" => cfg.mini_pos = parse_screen_pos(v),
+                "hud_enabled" => cfg.hud.enabled = v == "1" || v == "true",
+                "hud_pos" => cfg.hud.pos_rel = parse_rel_pos(v),
+                "hud_opacity" => {
+                    if let Ok(pct) = v.parse::<u8>() {
+                        cfg.hud.opacity = pct.clamp(40, 100);
+                    }
+                }
+                "hud_scale" => {
+                    if let Ok(pct) = v.parse::<u16>() {
+                        cfg.hud.scale = pct.clamp(75, 140) as u8;
+                    }
+                }
+                "hud_poll_hz" => {
+                    if let Ok(hz) = v.parse::<u8>() {
+                        cfg.hud.poll_hz = match hz {
+                            15 | 20 | 30 => hz,
+                            _ => 20,
+                        };
+                    }
+                }
+                "hud_flags" => cfg.hud.apply_flags_csv(v),
+                "hud_layout" => cfg.hud.layout.apply_kv_csv(v),
                 _ => {}
             }
         }
@@ -252,6 +513,27 @@ impl AppConfig {
         if !self.launch_custom_path.is_empty() {
             lines.push(format!("launch_custom\t{}", self.launch_custom_path));
         }
+        if let Some((x, y)) = self.mini_pos {
+            lines.push(format!("mini_pos\t{x},{y}"));
+        }
+        lines.push(format!(
+            "hud_enabled\t{}",
+            if self.hud.enabled { "1" } else { "0" }
+        ));
+        if let Some((rx, ry)) = self.hud.pos_rel {
+            lines.push(format!("hud_pos\t{rx:.4},{ry:.4}"));
+        }
+        lines.push(format!("hud_opacity\t{}", self.hud.opacity.clamp(40, 100)));
+        lines.push(format!("hud_scale\t{}", self.hud.scale.clamp(75, 140)));
+        lines.push(format!(
+            "hud_poll_hz\t{}",
+            match self.hud.poll_hz {
+                15 | 20 | 30 => self.hud.poll_hz,
+                _ => 20,
+            }
+        ));
+        lines.push(format!("hud_flags\t{}", self.hud.flags_csv()));
+        lines.push(format!("hud_layout\t{}", self.hud.layout.to_kv_csv()));
         lines.join("\n")
     }
 
@@ -327,6 +609,7 @@ mod tests {
             hotkey_mode: "alt".into(),
             launch_mode: "steam".into(),
             launch_custom_path: "D:\\Tools\\mod.exe".into(),
+            mini_pos: Some((120, 480)),
             ..Default::default()
         };
         cfg.hidden_modules.insert("mods".into());
@@ -350,6 +633,7 @@ mod tests {
         assert!(parsed.mini_show_slots);
         assert_eq!(parsed.launch_mode, "steam");
         assert_eq!(parsed.launch_custom_path, "D:\\Tools\\mod.exe");
+        assert_eq!(parsed.mini_pos, Some((120, 480)));
     }
 
     #[test]
@@ -377,5 +661,63 @@ mod tests {
         assert_eq!(parse_pos("inf,1.0,2.0,10"), None);
         assert_eq!(parse_pos("0.0,0.0,0.0,10"), None);
         assert_eq!(parse_pos("1.0,2.0,3.0,10"), Some(([1.0, 2.0, 3.0], 10)));
+    }
+
+    #[test]
+    fn hud_config_roundtrips_and_clamps() {
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.hud.enabled);
+        assert_eq!(cfg.hud.pos_rel, None);
+        assert_eq!(cfg.hud.opacity, 100);
+        assert_eq!(cfg.hud.scale, 100);
+        assert_eq!(cfg.hud.poll_hz, 20);
+        assert!(cfg.hud.show_hp && cfg.hud.show_fp && cfg.hud.show_stamina && cfg.hud.show_stagger);
+        assert!(cfg.hud.show_stagger_timer && cfg.hud.show_dmg_grid && cfg.hud.use_dynamic_mults);
+        assert!(!cfg.hud.hide_blight_madness && !cfg.hud.hide_bar_text);
+        assert_eq!(cfg.hud.layout, HudLayout::default());
+
+        cfg.hud = HudConfig {
+            enabled: true,
+            pos_rel: Some((0.725, 0.125)),
+            opacity: 75,
+            scale: 115,
+            poll_hz: 30,
+            show_hp: true,
+            show_fp: false,
+            show_stamina: false,
+            show_stagger: true,
+            show_stagger_timer: true,
+            show_dmg_grid: true,
+            use_dynamic_mults: false,
+            show_best_effects: true,
+            show_immune_effects: false,
+            show_effect_bars: true,
+            hide_blight_madness: true,
+            hide_bar_text: true,
+            layout: HudLayout {
+                bar_w: 300.0,
+                bar_h: 31.0,
+                bar_gap: -1.5,
+                text_opacity: 75.0,
+                effect_icon_gap: 4.5,
+                ..Default::default()
+            },
+        };
+        let parsed = AppConfig::parse(&cfg.serialize());
+        assert_eq!(parsed.hud, cfg.hud);
+
+        let clamped = AppConfig::parse(
+            "hud_enabled\t1\nhud_pos\t1.5,-0.2\nhud_opacity\t10\nhud_scale\t300\nhud_poll_hz\t99\nhud_flags\t\nhud_layout\tbar_w=9999,bar_gap=-99,text_opacity=5,bad_key=42,dmg_icon_sz=abc\n",
+        );
+        assert!(clamped.hud.enabled);
+        assert_eq!(clamped.hud.pos_rel, Some((0.98, 0.0)));
+        assert_eq!(clamped.hud.opacity, 40);
+        assert_eq!(clamped.hud.scale, 140);
+        assert_eq!(clamped.hud.poll_hz, 20);
+        assert!(!clamped.hud.show_hp && !clamped.hud.show_dmg_grid);
+        assert_eq!(clamped.hud.layout.bar_w, 480.0);
+        assert_eq!(clamped.hud.layout.bar_gap, -4.0);
+        assert_eq!(clamped.hud.layout.text_opacity, 30.0);
+        assert_eq!(clamped.hud.layout.dmg_icon_sz, HudLayout::default().dmg_icon_sz);
     }
 }

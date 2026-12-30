@@ -83,6 +83,8 @@ impl AppShell {
             .child(format!("{}%", self.mini_opacity))
             .child(icon(IconName::ChevronDown, 10.0, p.muted));
 
+        let drag_hwnd_bar = self.ensure_hwnd();
+        let drag_hwnd_btn = drag_hwnd_bar;
         let top_bar = div()
             .id("mini-drag-bar")
             .flex_shrink_0()
@@ -94,8 +96,8 @@ impl AppShell {
             .flex()
             .items_center()
             .justify_between()
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_move();
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                win32::start_window_drag(drag_hwnd_bar);
             })
             .child(
                 div()
@@ -114,6 +116,30 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .gap(px(1.0))
+                    .child(
+                        div()
+                            .id("mini-move-btn")
+                            .size(px(19.0))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_grab()
+                            .hover(|s| s.bg(p.surface_active))
+                            .tooltip(|w, cx| {
+                                super::ui::two_line_tooltip(
+                                    "按住拖动迷你窗".into(),
+                                    "松开即可停靠在当前位置".into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                win32::start_window_drag(drag_hwnd_btn);
+                            })
+                            .child(icon(IconName::Move, 11.5, p.text_secondary)),
+                    )
                     .child(
                         div()
                             .id("mini-cfg-btn")
@@ -211,11 +237,17 @@ impl AppShell {
                 for c_idx in 0..3 {
                     if let Some(spec) = chunk.get(c_idx) {
                         let fid = spec.id;
-                        let active = is_on(fid);
-                        let enabled = can(fid);
+                        let is_hud = fid == ids::TARGET_HUD;
+                        let active = if is_hud {
+                            self.hud_cfg.enabled
+                        } else {
+                            is_on(fid)
+                        };
+                        let enabled = if is_hud { true } else { can(fid) };
                         let is_lit = active && enabled;
                         let label = spec.mini_label.unwrap_or(spec.title);
                         let c_toggle = self.client.clone();
+                        let ent_hud = cx.entity().clone();
                         let mut cell = div()
                             .id(("m-chip", fid.0 as usize))
                             .w(relative(1.0 / 3.0))
@@ -276,8 +308,12 @@ impl AppShell {
                                 })
                                 .active(|s| s.bg(p.surface_active))
                                 .on_click(move |_, _, cx| {
-                                    c_toggle.toggle_bool(fid, None);
-                                    cx.refresh_windows();
+                                    if is_hud {
+                                        ent_hud.update(cx, |this, cx| this.toggle_hud(cx));
+                                    } else {
+                                        c_toggle.toggle_bool(fid, None);
+                                        cx.refresh_windows();
+                                    }
                                 });
                         }
                         row = row.child(cell);

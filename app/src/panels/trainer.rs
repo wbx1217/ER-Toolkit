@@ -50,6 +50,8 @@ pub enum TrainerAction {
     ToggleCollapse(&'static str),
     ArmConfirm(u8),
     ClearConfirm,
+    ToggleHud,
+    OpenHudConfig,
 }
 
 pub struct TrainerViewState {
@@ -58,6 +60,7 @@ pub struct TrainerViewState {
     pub pre_search_collapsed: Option<HashSet<String>>,
     pub confirm_unlock: Option<(u8, Instant)>,
     pub hotkey_mode: HotkeyMode,
+    pub hud_enabled: bool,
     pub registry: FeatureRegistry,
 }
 
@@ -69,6 +72,7 @@ impl Default for TrainerViewState {
             pre_search_collapsed: None,
             confirm_unlock: None,
             hotkey_mode: HotkeyMode::Alt,
+            hud_enabled: false,
             registry: FeatureRegistry::new(),
         }
     }
@@ -98,9 +102,6 @@ fn feature_badge(
     in_world: bool,
     snap: &ClientSnapshot,
 ) -> Option<ToggleBadge> {
-    if matches!(id, ids::STEALTH_MODE | ids::INFINITE_GREAT_RUNE) {
-        return Some(ToggleBadge::Reserved);
-    }
     if in_world && !snap.is_feature_available(id) {
         return Some(ToggleBadge::Unavailable);
     }
@@ -255,9 +256,14 @@ pub fn render(
         .registry
         .by_category(FeatureCategory::CombatAdvanced)
         .into_iter()
-        .filter(|s| matches!(s.control, ControlKind::Toggle))
+        .filter(|s| matches!(s.control, ControlKind::Toggle) && s.id != ids::TARGET_HUD)
         .collect();
+    let show_hud_row = q_trim.is_empty()
+        || view.registry.get(ids::TARGET_HUD).is_some_and(|s| {
+            s.title.to_lowercase().contains(&q_trim) || s.keywords.to_lowercase().contains(&q_trim)
+        });
     let adv_on_count = adv_specs.iter().filter(|s| is_on(s.id)).count()
+        + usize::from(view.hud_enabled)
         + usize::from(snap.connected && (t.damage_out_mult - 1.0).abs() >= 0.05)
         + usize::from(snap.connected && (t.damage_in_mult - 1.0).abs() >= 0.05);
     let show_dmg_out = q_trim.is_empty() || DMG_OUT_KW.contains(&q_trim);
@@ -266,7 +272,7 @@ pub fn render(
     let mut adv_body = div().w_full().flex().flex_col();
     for (idx, spec) in adv_specs.iter().enumerate() {
         let sw_id = ADV_SW_IDS.get(idx).copied().unwrap_or("sw-adv-x");
-        let bottom = idx + 1 < adv_specs.len() || show_dmg_out || show_dmg_in;
+        let bottom = idx + 1 < adv_specs.len() || show_hud_row || show_dmg_out || show_dmg_in;
         adv_body = adv_body.child(toggle_row(
             (sw_id, spec.id, spec.title, None),
             is_on(spec.id),
@@ -276,6 +282,84 @@ pub fn render(
             p,
             bottom,
         ));
+    }
+    if show_hud_row {
+        let hud_on = view.hud_enabled;
+        let cb_toggle_hud = on_action.clone();
+        let cb_cfg_hud = on_action.clone();
+        let bottom = show_dmg_out || show_dmg_in;
+        adv_body = adv_body.child(
+            div()
+                .id("row-target-hud")
+                .w_full()
+                .min_h(px(34.0))
+                .px_3()
+                .py(px(6.0))
+                .border_color(p.border_subtle)
+                .when(bottom, |d| d.border_b_1())
+                .bg(if hud_on {
+                    p.active_cell_bg
+                } else {
+                    rgba(0x00000000).into()
+                })
+                .hover(|s| {
+                    s.bg(if hud_on {
+                        p.active_cell_hover
+                    } else {
+                        p.surface_hover
+                    })
+                })
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .on_click(move |_, _, cx| {
+                    cb_toggle_hud(TrainerAction::ToggleHud, cx);
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if hud_on {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(p.text)
+                                .child("敌情面板"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("btn-hud-config")
+                                .p(px(4.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(p.surface_active))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cb_cfg_hud(TrainerAction::OpenHudConfig, cx);
+                                })
+                                .child(icon(IconName::Settings, 13.0, p.accent)),
+                        )
+                        .child(
+                            Switch::new("sw-target-hud")
+                                .with_size(Size::Small)
+                                .tab_stop(false)
+                                .checked(hud_on)
+                                .color(p.green),
+                        ),
+                ),
+        );
     }
     if show_dmg_out {
         let en = can(ids::OUTGOING_DAMAGE_MULT);

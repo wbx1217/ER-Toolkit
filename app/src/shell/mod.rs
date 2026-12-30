@@ -17,8 +17,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::catalog::SharedCatalogs;
-use crate::config::{self, AppConfig};
+use crate::config::{self, AppConfig, HUD_LAYOUT_FIELDS, HudConfig, HudLayout};
 use crate::hotkeys::{HotkeyListener, HotkeyMode};
+use crate::hud::HudController;
 use crate::ipc::{ClientSnapshot, TrainerClient};
 use crate::launcher::{self, LaunchMode};
 use crate::panels::{
@@ -102,6 +103,8 @@ pub struct AppShell {
     pub(super) hotkeys: HotkeyListener,
     app_hwnd: Arc<AtomicIsize>,
     mini_mode: bool,
+    mini_saved_pos: Option<(i32, i32)>,
+    mini_entered_at: Option<Instant>,
     mini_transition_seq: Arc<AtomicU64>,
     last_scale_factor: f32,
     left_world_at: Option<Instant>,
@@ -122,6 +125,13 @@ pub struct AppShell {
     picking_launcher: bool,
     pub(super) show_settings_modal: bool,
     pub(super) show_launch_modal: bool,
+    pub(super) show_hud_cfg_modal: bool,
+    pub(super) hud_cfg_tab: u8,
+    pub(super) hud_cfg: HudConfig,
+    pub(super) hud_drag_mode: bool,
+    hud: HudController,
+    pub(super) hud_layout_inputs: Vec<Entity<InputState>>,
+    _hud_layout_subs: Vec<Subscription>,
     pub(super) pending_night_boss: Option<PendingNightBoss>,
     search_input: Entity<InputState>,
     rune_input: Entity<InputState>,
@@ -139,6 +149,42 @@ impl AppShell {
         let cached_names = config::load_zhocn_cache();
         let catalogs = Arc::new(SharedCatalogs::default());
         let client = TrainerClient::start(cached_names.clone(), Arc::clone(&catalogs));
+        let close_client = client.clone();
+        let hud_cfg = cfg.hud.clone();
+        client.set_hud_poll_hz(hud_cfg.poll_hz);
+        client.set_hud_active(hud_cfg.enabled);
+        let mut hud = HudController::new(hud_cfg.clone());
+        let on_lock_init = {
+            let weak = cx.entity().downgrade();
+            std::rc::Rc::new(move |rel: Option<(f32, f32)>, cx: &mut App| {
+                let _ = weak.update(cx, |shell, cx| {
+                    if let Some(pos) = rel {
+                        shell.hud_cfg.pos_rel = Some(pos);
+                    }
+                    shell.hud_drag_mode = false;
+                    shell.sync_hud(cx);
+                    shell.persist_config();
+                    shell.client.show_toast("已锁定敌情面板位置");
+                    cx.notify();
+                });
+            })
+        };
+        if hud_cfg.enabled {
+            hud.sync(
+                &hud_cfg,
+                false,
+                window.scale_factor(),
+                &client,
+                on_lock_init,
+                cx,
+            );
+        }
+        window.on_window_should_close(cx, move |_, cx| {
+            close_client.set_hud_active(false);
+            close_client.shutdown_and_rollback(Duration::from_millis(500));
+            cx.quit();
+            true
+        });
         let snap = client.snapshot();
         let last_version = client.version();
         let app_hwnd = Arc::new(AtomicIsize::new(win32::find_app_hwnd().unwrap_or(0)));
@@ -173,12 +219,39 @@ impl AppShell {
             saved_slots: cfg.saved_slots,
             collapsed: cfg.collapsed_sections,
             hotkey_mode,
+            hud_enabled: hud_cfg.enabled,
             ..Default::default()
         };
 
         let theme_mode = parse_theme_mode(&cfg.theme_mode);
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索… (Ctrl+K)"));
         let rune_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入数量"));
+        let mut hud_layout_inputs = Vec::with_capacity(HUD_LAYOUT_FIELDS.len());
+        let mut hud_layout_subs = Vec::with_capacity(HUD_LAYOUT_FIELDS.len());
+        for (idx, spec) in HUD_LAYOUT_FIELDS.iter().enumerate() {
+            let init_val = HudLayout::format_val((spec.get)(&hud_cfg.layout));
+            let inp = cx.new(|cx| InputState::new(window, cx).default_value(init_val));
+            let sub = cx.subscribe(&inp, move |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let raw = state.read(cx).value();
+                    if let Ok(num) = raw.trim().parse::<f32>()
+                        && num.is_finite()
+                    {
+                        let spec = &HUD_LAYOUT_FIELDS[idx];
+                        let clamped = num.clamp(spec.min, spec.max);
+                        let cur = (spec.get)(&this.hud_cfg.layout);
+                        if (cur - clamped).abs() > 0.001 {
+                            (spec.set)(&mut this.hud_cfg.layout, clamped);
+                            this.sync_hud(cx);
+                            this.persist_config();
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+            hud_layout_inputs.push(inp);
+            hud_layout_subs.push(sub);
+        }
         let input_sub = cx.subscribe(&search_input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let prev_empty = this.search_query.trim().is_empty();
@@ -234,11 +307,16 @@ impl AppShell {
                     if shell.show_settings_modal
                         || shell.show_launch_modal
                         || shell.show_mini_cfg_modal
+                        || shell.show_hud_cfg_modal
                         || shell.pending_night_boss.is_some()
                     {
+                        if shell.hud_drag_mode {
+                            shell.set_hud_drag_mode(false, cx);
+                        }
                         shell.show_settings_modal = false;
                         shell.show_launch_modal = false;
                         shell.show_mini_cfg_modal = false;
+                        shell.show_hud_cfg_modal = false;
                         shell.pending_night_boss = None;
                         cx.notify();
                     } else if shell.mini_opacity_menu_open {
@@ -272,6 +350,21 @@ impl AppShell {
                         if shell.sync_from_client() {
                             changed = true;
                         }
+                        if shell.mini_mode
+                            && shell
+                                .mini_entered_at
+                                .is_some_and(|t| t.elapsed() >= Duration::from_millis(350))
+                        {
+                            let hwnd = shell.ensure_hwnd();
+                            if let Some((x, y)) = win32::get_window_screen_pos(hwnd)
+                                && x > -10000
+                                && y > -10000
+                                && shell.mini_saved_pos != Some((x, y))
+                            {
+                                shell.mini_saved_pos = Some((x, y));
+                                shell.persist_config();
+                            }
+                        }
                         let connected = shell.snap.connected;
                         let in_world = connected && shell.snap.telemetry.in_world;
                         if !in_world && shell.pending_night_boss.is_some() {
@@ -283,6 +376,7 @@ impl AppShell {
                                 shell.left_world_at = None;
                                 let any_modal = shell.show_settings_modal
                                     || shell.show_mini_cfg_modal
+                                    || shell.show_hud_cfg_modal
                                     || shell.show_launch_modal
                                     || shell.pending_night_boss.is_some();
                                 if !shell.mini_mode && !shell.auto_mini_suppressed && !any_modal {
@@ -338,6 +432,8 @@ impl AppShell {
             hotkeys,
             app_hwnd,
             mini_mode: false,
+            mini_saved_pos: cfg.mini_pos,
+            mini_entered_at: None,
             mini_transition_seq: Arc::new(AtomicU64::new(0)),
             last_scale_factor: window.scale_factor(),
             left_world_at: None,
@@ -358,6 +454,13 @@ impl AppShell {
             picking_launcher: false,
             show_settings_modal: false,
             show_launch_modal: false,
+            show_hud_cfg_modal: false,
+            hud_cfg_tab: 0,
+            hud_cfg,
+            hud_drag_mode: false,
+            hud,
+            hud_layout_inputs,
+            _hud_layout_subs: hud_layout_subs,
             pending_night_boss: None,
             search_input,
             rune_input,
@@ -409,8 +512,114 @@ impl AppShell {
             hotkey_mode: self.hotkey_mode.as_str().to_string(),
             launch_mode: self.launch_mode.as_str().to_string(),
             launch_custom_path: self.launch_custom_path.clone(),
+            mini_pos: self.mini_saved_pos,
+            hud: self.hud_cfg.clone(),
         };
         cfg.save();
+    }
+
+    pub(super) fn sync_hud(&mut self, cx: &mut Context<Self>) {
+        self.trainer_view.hud_enabled = self.hud_cfg.enabled;
+        self.client.set_hud_poll_hz(self.hud_cfg.poll_hz);
+        self.client.set_hud_active(self.hud_cfg.enabled);
+        let weak = cx.entity().downgrade();
+        let on_lock = std::rc::Rc::new(move |rel: Option<(f32, f32)>, cx: &mut App| {
+            let _ = weak.update(cx, |shell, cx| {
+                if let Some(pos) = rel {
+                    shell.hud_cfg.pos_rel = Some(pos);
+                }
+                shell.hud_drag_mode = false;
+                shell.sync_hud(cx);
+                shell.persist_config();
+                shell.client.show_toast("已锁定敌情面板位置");
+                cx.notify();
+            });
+        });
+        self.hud.sync(
+            &self.hud_cfg,
+            self.hud_drag_mode,
+            self.last_scale_factor,
+            &self.client,
+            on_lock,
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_hud(&mut self, cx: &mut Context<Self>) {
+        self.hud_cfg.enabled = !self.hud_cfg.enabled;
+        if !self.hud_cfg.enabled && self.hud_drag_mode {
+            if let Some(pos) = self.hud.capture_drag_rel_pos() {
+                self.hud_cfg.pos_rel = Some(pos);
+            }
+            self.hud_drag_mode = false;
+        }
+        self.sync_hud(cx);
+        self.persist_config();
+        self.client.show_toast(if self.hud_cfg.enabled {
+            "敌情面板：已开启"
+        } else {
+            "敌情面板：已关闭"
+        });
+        cx.notify();
+    }
+
+    pub(super) fn set_hud_drag_mode(&mut self, drag: bool, cx: &mut Context<Self>) {
+        if self.hud_drag_mode && !drag {
+            if let Some(pos) = self.hud.capture_drag_rel_pos() {
+                self.hud_cfg.pos_rel = Some(pos);
+            }
+            self.hud_drag_mode = false;
+            self.sync_hud(cx);
+            self.persist_config();
+            self.client.show_toast("已锁定敌情面板位置");
+        } else if !self.hud_drag_mode && drag {
+            self.hud_drag_mode = true;
+            self.sync_hud(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_hud_cfg_modal(&mut self, cx: &mut Context<Self>) {
+        self.modal_seq = self.modal_seq.wrapping_add(1);
+        self.show_hud_cfg_modal = true;
+        cx.notify();
+    }
+
+    pub(super) fn step_hud_layout_field(
+        &mut self,
+        idx: usize,
+        delta: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(spec) = HUD_LAYOUT_FIELDS.get(idx) else {
+            return;
+        };
+        let cur = (spec.get)(&self.hud_cfg.layout);
+        let next = (((cur + delta) * 10.0).round() / 10.0).clamp(spec.min, spec.max);
+        (spec.set)(&mut self.hud_cfg.layout, next);
+        if let Some(inp) = self.hud_layout_inputs.get(idx) {
+            let formatted = HudLayout::format_val(next);
+            inp.update(cx, |s, cx| s.set_value(formatted, window, cx));
+        }
+        self.sync_hud(cx);
+        self.persist_config();
+        cx.notify();
+    }
+
+    pub(super) fn reset_hud_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = HudLayout::default();
+        self.hud_cfg.layout = defaults;
+        for (idx, spec) in HUD_LAYOUT_FIELDS.iter().enumerate() {
+            if let Some(inp) = self.hud_layout_inputs.get(idx) {
+                let formatted = HudLayout::format_val((spec.get)(&defaults));
+                inp.update(cx, |s, cx| s.set_value(formatted, window, cx));
+            }
+        }
+        self.sync_hud(cx);
+        self.persist_config();
+        self.client.show_toast("已恢复默认布局参数");
+        cx.notify();
     }
 
     pub(super) fn ensure_hwnd(&self) -> isize {
@@ -505,10 +714,33 @@ impl AppShell {
         self.show_settings_modal = false;
         self.show_launch_modal = false;
         self.show_mini_cfg_modal = false;
+        self.show_hud_cfg_modal = false;
         self.pending_night_boss = None;
+        if self.hud_drag_mode {
+            if let Some(pos) = self.hud.capture_drag_rel_pos() {
+                self.hud_cfg.pos_rel = Some(pos);
+            }
+            self.hud_drag_mode = false;
+            self.sync_hud(cx);
+            self.persist_config();
+        }
         self.client
             .set_boss_tab_active(self.active_module == ModuleId::BossRespawn && !mini);
         let hwnd = self.ensure_hwnd();
+        if mini {
+            self.mini_entered_at = Some(Instant::now());
+        } else {
+            self.mini_entered_at = None;
+            if let Some((x, y)) = win32::get_window_screen_pos(hwnd)
+                && x > -10000
+                && y > -10000
+                && self.mini_saved_pos != Some((x, y))
+            {
+                self.mini_saved_pos = Some((x, y));
+                self.persist_config();
+            }
+        }
+        let saved_pos = self.mini_saved_pos;
         let scale = self.last_scale_factor;
         let pinned = self.mini_pinned;
         let alpha = mini::opacity_to_alpha(self.mini_opacity);
@@ -521,14 +753,18 @@ impl AppShell {
             }
             if mini {
                 win32::set_window_borderless(hwnd, true);
-                win32::place_window_top_right(
-                    hwnd,
-                    mini_w,
-                    mini_h,
-                    scale,
-                    pinned,
-                    mini::MINI_EDGE_MARGIN,
-                );
+                if let Some((x, y)) = saved_pos {
+                    win32::place_window_at(hwnd, x, y, mini_w, mini_h, scale, pinned);
+                } else {
+                    win32::place_window_top_right(
+                        hwnd,
+                        mini_w,
+                        mini_h,
+                        scale,
+                        pinned,
+                        mini::MINI_EDGE_MARGIN,
+                    );
+                }
                 win32::set_window_opacity(hwnd, alpha);
             } else {
                 win32::set_window_opacity(hwnd, 255);
@@ -746,6 +982,14 @@ impl Render for AppShell {
                             TrainerAction::ClearConfirm => {
                                 shell.trainer_view.confirm_unlock = None;
                             }
+                            TrainerAction::ToggleHud => {
+                                shell.toggle_hud(cx);
+                                return;
+                            }
+                            TrainerAction::OpenHudConfig => {
+                                shell.open_hud_cfg_modal(cx);
+                                return;
+                            }
                         }
                         cx.notify();
                     });
@@ -910,6 +1154,9 @@ impl Render for AppShell {
             })
             .when(self.show_launch_modal, |this| {
                 this.child(self.launch_modal(p, cx))
+            })
+            .when(self.show_hud_cfg_modal, |this| {
+                this.child(self.hud_config_modal(p, cx))
             })
             .when_some(self.pending_night_boss.as_ref(), |this, pending| {
                 this.child(self.night_boss_modal(pending, p, cx))

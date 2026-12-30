@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use er_protocol::{
     ActionCommand, FeatureCapability, FeatureId, FeatureValue, HookRequest, HookResponse,
-    TelemetrySnapshot, ids, pickup_mask,
+    TargetSnapshot, TelemetrySnapshot, ids, pickup_mask,
 };
 use er_trainer_core::{
     NamedPipeTransport, NoopSaveAdapter, RollingFileSaveAdapter, SaveGuard, TrainerService,
@@ -31,18 +31,14 @@ impl ClientSnapshot {
     pub fn is_feature_available(&self, id: FeatureId) -> bool {
         match self.capabilities.get(&id) {
             Some(cap) => cap.available,
-            None => !matches!(id, ids::STEALTH_MODE | ids::INFINITE_GREAT_RUNE),
+            None => true,
         }
     }
 
     pub fn feature_unavailable_reason(&self, id: FeatureId) -> Option<&str> {
         match self.capabilities.get(&id) {
             Some(cap) if !cap.available => cap.reason.as_deref(),
-            Some(_) => None,
-            None if matches!(id, ids::STEALTH_MODE | ids::INFINITE_GREAT_RUNE) => {
-                Some("即将支持")
-            }
-            None => None,
+            _ => None,
         }
     }
 }
@@ -192,6 +188,7 @@ fn set_toggle_in_vec(toggles: &mut Vec<FeatureId>, id: FeatureId, enabled: bool)
 
 struct SharedState {
     snap: ClientSnapshot,
+    target: Option<TargetSnapshot>,
     pending: PendingOverrides,
     toast_until: Option<Instant>,
     localized_names: HashMap<u32, String>,
@@ -210,15 +207,19 @@ pub enum UiCommand {
         toast_on_ok: Option<String>,
     },
     RefreshBosses,
+    Shutdown(mpsc::SyncSender<()>),
 }
 
 #[derive(Clone)]
 pub struct TrainerClient {
     state: Arc<Mutex<SharedState>>,
     version: Arc<AtomicU64>,
+    target_version: Arc<AtomicU64>,
     names_version: Arc<AtomicU64>,
     boss_tab_active: Arc<AtomicBool>,
     item_tab_enabled: Arc<AtomicBool>,
+    hud_active: Arc<AtomicBool>,
+    hud_poll_ms: Arc<AtomicU64>,
     tx: mpsc::Sender<UiCommand>,
 }
 
@@ -227,21 +228,28 @@ impl TrainerClient {
         let initial_names_ver = if initial_names.is_empty() { 0 } else { 1 };
         let state = Arc::new(Mutex::new(SharedState {
             snap: ClientSnapshot::default(),
+            target: None,
             pending: PendingOverrides::default(),
             toast_until: None,
             localized_names: initial_names,
         }));
         let version = Arc::new(AtomicU64::new(0));
+        let target_version = Arc::new(AtomicU64::new(0));
         let names_version = Arc::new(AtomicU64::new(initial_names_ver));
         let boss_tab_active = Arc::new(AtomicBool::new(false));
         let item_tab_enabled = Arc::new(AtomicBool::new(true));
+        let hud_active = Arc::new(AtomicBool::new(false));
+        let hud_poll_ms = Arc::new(AtomicU64::new(50));
         let (tx, rx) = mpsc::channel();
 
         let worker_state = Arc::clone(&state);
         let worker_ver = Arc::clone(&version);
+        let worker_target_ver = Arc::clone(&target_version);
         let worker_names_ver = Arc::clone(&names_version);
         let worker_boss_active = Arc::clone(&boss_tab_active);
         let worker_item_enabled = Arc::clone(&item_tab_enabled);
+        let worker_hud_active = Arc::clone(&hud_active);
+        let worker_hud_poll_ms = Arc::clone(&hud_poll_ms);
 
         let _ = std::thread::Builder::new()
             .name("er-trainer-ipc".into())
@@ -249,9 +257,12 @@ impl TrainerClient {
                 worker_loop(
                     worker_state,
                     worker_ver,
+                    worker_target_ver,
                     worker_names_ver,
                     worker_boss_active,
                     worker_item_enabled,
+                    worker_hud_active,
+                    worker_hud_poll_ms,
                     catalogs,
                     rx,
                 )
@@ -260,15 +271,45 @@ impl TrainerClient {
         Self {
             state,
             version,
+            target_version,
             names_version,
             boss_tab_active,
             item_tab_enabled,
+            hud_active,
+            hud_poll_ms,
             tx,
         }
     }
 
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire)
+    }
+
+    pub fn target_version(&self) -> u64 {
+        self.target_version.load(Ordering::Acquire)
+    }
+
+    pub fn target_snapshot(&self) -> Option<TargetSnapshot> {
+        self.state.lock().ok().and_then(|g| g.target.clone())
+    }
+
+    pub fn set_hud_active(&self, active: bool) {
+        self.hud_active.store(active, Ordering::Release);
+        if !active
+            && let Ok(mut g) = self.state.lock()
+            && g.target.take().is_some()
+        {
+            self.target_version.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub fn set_hud_poll_hz(&self, hz: u8) {
+        let ms = match hz {
+            15 => 67,
+            30 => 33,
+            _ => 50,
+        };
+        self.hud_poll_ms.store(ms, Ordering::Release);
     }
 
     pub fn names_version(&self) -> u64 {
@@ -594,6 +635,16 @@ impl TrainerClient {
     pub fn refresh_bosses(&self) {
         let _ = self.tx.send(UiCommand::RefreshBosses);
     }
+
+    pub fn shutdown_and_rollback(&self, timeout: Duration) {
+        if !self.snapshot().connected {
+            return;
+        }
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        if self.tx.send(UiCommand::Shutdown(done_tx)).is_ok() {
+            let _ = done_rx.recv_timeout(timeout);
+        }
+    }
 }
 
 fn update_shared(
@@ -645,12 +696,22 @@ fn has_cjk(name: &str) -> bool {
     name.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
 }
 
+fn clear_target_locked(g: &mut SharedState, target_version: &AtomicU64) {
+    if g.target.take().is_some() {
+        target_version.fetch_add(1, Ordering::Release);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn worker_loop(
     state: Arc<Mutex<SharedState>>,
     version: Arc<AtomicU64>,
+    target_version: Arc<AtomicU64>,
     names_version: Arc<AtomicU64>,
     boss_tab_active: Arc<AtomicBool>,
     item_tab_enabled: Arc<AtomicBool>,
+    hud_active: Arc<AtomicBool>,
+    hud_poll_ms: Arc<AtomicU64>,
     catalogs: Arc<SharedCatalogs>,
     rx: mpsc::Receiver<UiCommand>,
 ) {
@@ -672,6 +733,7 @@ fn worker_loop(
                 g.snap.telemetry = TelemetrySnapshot::default();
                 g.snap.defeated_flags.clear();
                 g.snap.capabilities.clear();
+                clear_target_locked(g, &target_version);
                 g.pending.clear_all();
                 if g.toast_until.is_some_and(|u| Instant::now() >= u) {
                     g.toast_until = None;
@@ -680,13 +742,20 @@ fn worker_loop(
                 }
                 changed
             });
-            while rx.try_recv().is_ok() {}
+            while let Ok(cmd) = rx.try_recv() {
+                if let UiCommand::Shutdown(done_tx) = cmd {
+                    let _ = done_tx.send(());
+                    return;
+                }
+            }
             std::thread::sleep(Duration::from_millis(1500));
             continue;
         }
 
         // Do NOT mark `connected = true` until the first telemetry snapshot arrives.
         let mut last_boss_poll = Instant::now() - Duration::from_secs(10);
+        let mut last_telemetry_poll = Instant::now() - Duration::from_secs(10);
+        let mut last_target_poll = Instant::now() - Duration::from_secs(10);
         let mut pending_cmd: Option<UiCommand> = None;
         let mut last_name_sync_try: Option<Instant> = None;
         let mut last_session_id: u64 = 0;
@@ -698,6 +767,12 @@ fn worker_loop(
                 match cmd {
                     UiCommand::RefreshBosses => {
                         last_boss_poll = Instant::now() - Duration::from_secs(10);
+                    }
+                    UiCommand::Shutdown(done_tx) => {
+                        let _ = service.run_action(ActionCommand::RollbackAll);
+                        service.transport().disconnect();
+                        let _ = done_tx.send(());
+                        return;
                     }
                     UiCommand::SetFeature {
                         seq,
@@ -717,6 +792,7 @@ fn worker_loop(
                                     g.snap.telemetry = TelemetrySnapshot::default();
                                     g.snap.defeated_flags.clear();
                                     g.snap.capabilities.clear();
+                                    clear_target_locked(g, &target_version);
                                 } else {
                                     g.pending.clear_up_to(seq);
                                 }
@@ -756,6 +832,7 @@ fn worker_loop(
                                     g.snap.telemetry = TelemetrySnapshot::default();
                                     g.snap.defeated_flags.clear();
                                     g.snap.capabilities.clear();
+                                    clear_target_locked(g, &target_version);
                                 } else {
                                     g.pending.clear_up_to(seq);
                                 }
@@ -787,160 +864,213 @@ fn worker_loop(
                 break;
             }
 
-            match service.telemetry() {
-                Ok(mut snap) => {
-                    let in_world = snap.in_world;
-                    let switched_char = in_world
-                        && snap.session_id != 0
-                        && last_session_id != 0
-                        && snap.session_id != last_session_id;
-                    if in_world && snap.session_id != 0 {
-                        last_session_id = snap.session_id;
-                    }
-                    let left_world = !in_world && prev_in_world;
-                    let entered_world = in_world && !prev_in_world;
-                    prev_in_world = in_world;
-
-                    if switched_char || entered_world {
-                        last_boss_poll = Instant::now() - Duration::from_secs(10);
-                    }
-
-                    update_shared(&state, &version, |g| {
-                        let mut changed = !g.snap.connected;
-                        if switched_char {
-                            g.pending.clear_all();
-                            g.snap.defeated_flags.clear();
-                            set_toast_locked(g, "检测到切换角色，已自动还原临时修改".into());
-                            changed = true;
-                        } else if left_world && !g.snap.defeated_flags.is_empty() {
-                            g.snap.defeated_flags.clear();
-                            changed = true;
+            if last_telemetry_poll.elapsed() >= Duration::from_millis(250) {
+                last_telemetry_poll = Instant::now();
+                match service.telemetry() {
+                    Ok(mut snap) => {
+                        let in_world = snap.in_world;
+                        let switched_char = in_world
+                            && snap.session_id != 0
+                            && last_session_id != 0
+                            && snap.session_id != last_session_id;
+                        if in_world && snap.session_id != 0 {
+                            last_session_id = snap.session_id;
                         }
-                        g.pending.apply_to(&mut snap);
-                        if g.snap.telemetry != snap {
-                            changed = true;
-                        }
-                        if g.toast_until.is_some_and(|u| Instant::now() >= u) {
-                            g.toast_until = None;
-                            g.snap.toast = None;
-                            changed = true;
-                        }
-                        g.snap.connected = true;
-                        g.snap.telemetry = snap;
-                        changed
-                    });
+                        let left_world = !in_world && prev_in_world;
+                        let entered_world = in_world && !prev_in_world;
+                        prev_in_world = in_world;
 
-                    if in_world
-                        && !caps_fetched_in_world
-                        && let Ok(caps) = service.capabilities()
-                    {
-                        caps_fetched_in_world = true;
-                        let map: HashMap<FeatureId, FeatureCapability> =
-                            caps.into_iter().map(|c| (c.id, c)).collect();
+                        if switched_char || entered_world {
+                            last_boss_poll = Instant::now() - Duration::from_secs(10);
+                        }
+
                         update_shared(&state, &version, |g| {
-                            let changed = g.snap.capabilities != map;
-                            g.snap.capabilities = map;
+                            let mut changed = !g.snap.connected;
+                            if switched_char || left_world {
+                                if !g.snap.defeated_flags.is_empty() {
+                                    g.snap.defeated_flags.clear();
+                                    changed = true;
+                                }
+                                clear_target_locked(g, &target_version);
+                            }
+                            g.pending.apply_to(&mut snap);
+                            if g.snap.telemetry != snap {
+                                changed = true;
+                            }
+                            if g.toast_until.is_some_and(|u| Instant::now() >= u) {
+                                g.toast_until = None;
+                                g.snap.toast = None;
+                                changed = true;
+                            }
+                            g.snap.connected = true;
+                            g.snap.telemetry = snap;
                             changed
                         });
-                    }
 
-                    // Batched zhoCN item name sync (only when ItemSpawner is visible) with CJK filtering.
-                    if in_world
-                        && item_tab_enabled.load(Ordering::Acquire)
-                        && !name_sync_done
-                        && last_name_sync_try.is_none_or(|t| t.elapsed() >= Duration::from_millis(600))
-                    {
-                        last_name_sync_try = Some(Instant::now());
-                        let ids_ref = all_item_ids.get_or_insert_with(|| {
-                            catalogs.items().all().iter().map(|i| i.id).collect()
-                        });
-                        let batch: Vec<u32> = state
-                            .lock()
-                            .map(|g| {
-                                ids_ref
-                                    .iter()
-                                    .copied()
-                                    .filter(|id| {
-                                        !g.localized_names.contains_key(id)
-                                            && !attempted_name_ids.contains(id)
-                                    })
-                                    .take(NAME_SYNC_BATCH_SIZE)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        if batch.is_empty() {
-                            name_sync_done = true;
-                        } else if let Ok(HookResponse::LocalizedNames(pairs)) =
-                            service.transport().send(HookRequest::FetchLocalizedNames(batch.clone()))
+                        if in_world
+                            && !caps_fetched_in_world
+                            && let Ok(caps) = service.capabilities()
                         {
-                            if pairs.is_empty() {
-                                empty_name_batches = empty_name_batches.saturating_add(1);
-                                if empty_name_batches >= 3 {
-                                    name_sync_done = true;
-                                }
-                            } else {
-                                empty_name_batches = 0;
-                                for id in batch {
-                                    attempted_name_ids.insert(id);
-                                }
-                                let cjk_pairs: Vec<(u32, String)> =
-                                    pairs.into_iter().filter(|(_, name)| has_cjk(name)).collect();
-                                if !cjk_pairs.is_empty() {
-                                    let saved_map = state.lock().ok().map(|mut g| {
-                                        for (id, name) in cjk_pairs {
-                                            g.localized_names.insert(id, name);
+                            caps_fetched_in_world = true;
+                            let map: HashMap<FeatureId, FeatureCapability> =
+                                caps.into_iter().map(|c| (c.id, c)).collect();
+                            update_shared(&state, &version, |g| {
+                                let changed = g.snap.capabilities != map;
+                                g.snap.capabilities = map;
+                                changed
+                            });
+                        }
+
+                        // Batched zhoCN item name sync (only when ItemSpawner is visible) with CJK filtering.
+                        if in_world
+                            && item_tab_enabled.load(Ordering::Acquire)
+                            && !name_sync_done
+                            && last_name_sync_try
+                                .is_none_or(|t| t.elapsed() >= Duration::from_millis(600))
+                        {
+                            last_name_sync_try = Some(Instant::now());
+                            let ids_ref = all_item_ids.get_or_insert_with(|| {
+                                catalogs.items().all().iter().map(|i| i.id).collect()
+                            });
+                            let batch: Vec<u32> = state
+                                .lock()
+                                .map(|g| {
+                                    ids_ref
+                                        .iter()
+                                        .copied()
+                                        .filter(|id| {
+                                            !g.localized_names.contains_key(id)
+                                                && !attempted_name_ids.contains(id)
+                                        })
+                                        .take(NAME_SYNC_BATCH_SIZE)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if batch.is_empty() {
+                                name_sync_done = true;
+                            } else if let Ok(HookResponse::LocalizedNames(pairs)) = service
+                                .transport()
+                                .send(HookRequest::FetchLocalizedNames(batch.clone()))
+                            {
+                                if pairs.is_empty() {
+                                    empty_name_batches = empty_name_batches.saturating_add(1);
+                                    if empty_name_batches >= 3 {
+                                        name_sync_done = true;
+                                    }
+                                } else {
+                                    empty_name_batches = 0;
+                                    for id in batch {
+                                        attempted_name_ids.insert(id);
+                                    }
+                                    let cjk_pairs: Vec<(u32, String)> = pairs
+                                        .into_iter()
+                                        .filter(|(_, name)| has_cjk(name))
+                                        .collect();
+                                    if !cjk_pairs.is_empty() {
+                                        let saved_map = state.lock().ok().map(|mut g| {
+                                            for (id, name) in cjk_pairs {
+                                                g.localized_names.insert(id, name);
+                                            }
+                                            g.localized_names.clone()
+                                        });
+                                        if let Some(m) = saved_map {
+                                            config::save_zhocn_cache(&m);
+                                            names_version.fetch_add(1, Ordering::Release);
                                         }
-                                        g.localized_names.clone()
-                                    });
-                                    if let Some(m) = saved_map {
-                                        config::save_zhocn_cache(&m);
-                                        names_version.fetch_add(1, Ordering::Release);
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Only poll the 208 boss flags while the user is viewing the Boss tab.
-                    if in_world
-                        && boss_tab_active.load(Ordering::Acquire)
-                        && last_boss_poll.elapsed() >= Duration::from_secs(2)
-                    {
-                        last_boss_poll = Instant::now();
-                        let flags_ref = boss_flags
-                            .get_or_insert_with(|| catalogs.bosses().defeat_flags());
-                        if let Ok(flags) = service.query_event_flags(flags_ref.clone()) {
-                            let defeated: HashSet<u32> = flags
-                                .into_iter()
-                                .filter_map(|(f, set)| if set { Some(f) } else { None })
-                                .collect();
-                            update_shared(&state, &version, |g| {
-                                let changed = g.snap.defeated_flags != defeated;
-                                g.snap.defeated_flags = defeated;
-                                changed
-                            });
+                        // Only poll the 208 boss flags while the user is viewing the Boss tab.
+                        if in_world
+                            && boss_tab_active.load(Ordering::Acquire)
+                            && last_boss_poll.elapsed() >= Duration::from_secs(2)
+                        {
+                            last_boss_poll = Instant::now();
+                            let flags_ref = boss_flags
+                                .get_or_insert_with(|| catalogs.bosses().defeat_flags());
+                            if let Ok(flags) = service.query_event_flags(flags_ref.clone()) {
+                                let defeated: HashSet<u32> = flags
+                                    .into_iter()
+                                    .filter_map(|(f, set)| if set { Some(f) } else { None })
+                                    .collect();
+                                update_shared(&state, &version, |g| {
+                                    let changed = g.snap.defeated_flags != defeated;
+                                    g.snap.defeated_flags = defeated;
+                                    changed
+                                });
+                            }
                         }
                     }
-                }
-                Err(_) => {
-                    service.transport().disconnect();
-                    update_shared(&state, &version, |g| {
-                        let changed = g.snap.connected
-                            || !g.snap.defeated_flags.is_empty()
-                            || !g.snap.capabilities.is_empty()
-                            || g.snap.telemetry != TelemetrySnapshot::default();
-                        g.snap.connected = false;
-                        g.snap.telemetry = TelemetrySnapshot::default();
-                        g.snap.defeated_flags.clear();
-                        g.snap.capabilities.clear();
-                        g.pending.clear_all();
-                        changed
-                    });
-                    break;
+                    Err(_) => {
+                        service.transport().disconnect();
+                        update_shared(&state, &version, |g| {
+                            let changed = g.snap.connected
+                                || !g.snap.defeated_flags.is_empty()
+                                || !g.snap.capabilities.is_empty()
+                                || g.snap.telemetry != TelemetrySnapshot::default();
+                            g.snap.connected = false;
+                            g.snap.telemetry = TelemetrySnapshot::default();
+                            g.snap.defeated_flags.clear();
+                            g.snap.capabilities.clear();
+                            clear_target_locked(g, &target_version);
+                            g.pending.clear_all();
+                            changed
+                        });
+                        break;
+                    }
                 }
             }
 
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            let wait_dur = if prev_in_world && hud_active.load(Ordering::Acquire) {
+                let poll_dur =
+                    Duration::from_millis(hud_poll_ms.load(Ordering::Acquire).clamp(33, 100));
+                if last_target_poll.elapsed() >= poll_dur {
+                    last_target_poll = Instant::now();
+                    match service.transport().send(HookRequest::GetTargetSnapshot) {
+                        Ok(HookResponse::Target(next_target)) => {
+                            if let Ok(mut g) = state.lock()
+                                && g.target != next_target
+                            {
+                                g.target = next_target;
+                                target_version.fetch_add(1, Ordering::Release);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            service.transport().disconnect();
+                            update_shared(&state, &version, |g| {
+                                let changed = g.snap.connected
+                                    || !g.snap.defeated_flags.is_empty()
+                                    || !g.snap.capabilities.is_empty()
+                                    || g.snap.telemetry != TelemetrySnapshot::default();
+                                g.snap.connected = false;
+                                g.snap.telemetry = TelemetrySnapshot::default();
+                                g.snap.defeated_flags.clear();
+                                g.snap.capabilities.clear();
+                                clear_target_locked(g, &target_version);
+                                g.pending.clear_all();
+                                changed
+                            });
+                            break;
+                        }
+                    }
+                }
+                let tel_rem =
+                    Duration::from_millis(250).saturating_sub(last_telemetry_poll.elapsed());
+                let tgt_rem = poll_dur.saturating_sub(last_target_poll.elapsed());
+                tel_rem.min(tgt_rem).max(Duration::from_millis(5))
+            } else {
+                if let Ok(mut g) = state.lock() {
+                    clear_target_locked(&mut g, &target_version);
+                }
+                Duration::from_millis(250)
+                    .saturating_sub(last_telemetry_poll.elapsed())
+                    .max(Duration::from_millis(10))
+            };
+
+            match rx.recv_timeout(wait_dur) {
                 Ok(cmd) => pending_cmd = Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -1015,15 +1145,12 @@ mod tests {
         let mut snap = ClientSnapshot::default();
         assert!(snap.is_feature_available(ids::AUTO_PICKUP));
         assert_eq!(snap.feature_unavailable_reason(ids::AUTO_PICKUP), None);
-        assert!(!snap.is_feature_available(ids::STEALTH_MODE));
-        assert_eq!(
-            snap.feature_unavailable_reason(ids::STEALTH_MODE),
-            Some("即将支持")
-        );
-        assert!(!snap.is_feature_available(ids::INFINITE_GREAT_RUNE));
+        assert!(snap.is_feature_available(ids::STEALTH_MODE));
+        assert_eq!(snap.feature_unavailable_reason(ids::STEALTH_MODE), None);
+        assert!(snap.is_feature_available(ids::INFINITE_GREAT_RUNE));
         assert_eq!(
             snap.feature_unavailable_reason(ids::INFINITE_GREAT_RUNE),
-            Some("即将支持")
+            None
         );
 
         snap.capabilities.insert(
