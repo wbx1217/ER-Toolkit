@@ -22,8 +22,7 @@ ER-Toolkit/
 └── docs/
     ├── architecture.md         # This file
     ├── ui-guidelines.md        # Approved visual tokens & gamer-friendly copy rules
-    ├── ui-v2-spec.md           # UI v2 design spec (synced with live window/opacity/modal behavior)
-    └── ui-prototypes/          # HTML prototypes reviewed before GPUI implementation
+    └── ui-v3-spec.md           # UI v3 design spec
 ```
 
 ## 2. External Reuse
