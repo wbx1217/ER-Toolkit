@@ -1,25 +1,31 @@
-# AGENTS.md — ER-Toolkit
+# ER-Toolkit 协作入口
 
-Modular desktop suite for *Elden Ring* (offline / EAC-disabled via `me3`). Current phase: unified shell + **Trainer** module only (`SaveVault`, `ModManager`, `Compendium` are reserved seams).
+离线《艾尔登法环》工具箱。中文沟通，先说结论，区分源码确认、测试结果和实机验证。
 
-## Always-On Rules
+## 按任务查阅
 
-- **Benchmark Before Improvising:** When a feature mechanism, UX pattern, or optimization is uncertain, check mainstream best-in-class software (`WeMod`, `eldenring-practice-tool`, `Elden-Ring-Debug-Tool`, `TGA CT`, `Zed`, `PowerToys`) first to get it right in one shot without rework.
-- **Environment:** Windows PowerShell 5.1 (never use `&&`/`||`; chain with `;` and check `$LASTEXITCODE`). Rust `1.100.1` Edition 2024. Game target: `eldenring.exe 2.7.2.0` (DLC).
-- **Clean `me3` Dir:** Use `D:\me3-windows-amd64` (`start_online = false`, `disable_arxan = true`). Do NOT touch `C:\Users\wbx\Desktop\me3-windows` until the user explicitly asks to merge mods for compatibility testing.
-- **GitHub Proxy Fallback:** On fetch timeouts, read `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` (`ProxyEnable=1` / `ProxyServer`) and pass `HTTPS_PROXY`, `HTTP_PROXY`, `CARGO_NET_GIT_FETCH_WITH_CLI=true` via process env. Never edit global git config.
-- **Zero-Crash Redlines:**
-  - Keep `hook/` in its own Cargo root (`[workspace]`, `panic = "abort"`, `fromsoftware-rs` `rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c"`); never mix with `app/` (`panic = "unwind"`).
-  - Execute all engine calls on the main thread (`CSTaskImp` `FrameEnd`) with an `AtomicBool` lock-free idle fast path and Transition Guard (`main_player.is_some()`).
-  - Auto-rollback temporary toggles/patches on disconnect; back up `.sl2` via `SaveGuard` before persistent writes.
-  - **Close `eldenring.exe` before rebuilding `er_hook.dll`** (Windows locks loaded DLLs).
-- **Verification Gate:** Headless core crates (`er-protocol`, `er-trainer-core`, etc.) must pass `cargo test` without the game or GPU; Release builds must have zero warnings.
-- **Fast Dev Iteration:** Use `cargo build` (debug) for `app/` during active development; only run `cargo build --release` when finalizing a milestone or measuring binary size. (`hook/` builds in ~2s in release, keeping `me3` path fixed.)
-- **UI Copy Rule:** Use short, mainstream gamer-friendly Chinese (FLiNG / WeMod style). Never leak internal engineering terms into UI labels.
+只查本次任务相关章节。日常问答、查路径、构建和纯格式调整无需预读文档。同一任务内，范围和文件未变就不重复读。
 
-## On-Demand Docs (Read Only When Relevant)
+| 触发条件 | 查阅内容 |
+| --- | --- |
+| 改变行为、交互、默认值、数据处理，或判断某行为是否为缺陷 | [产品决策](docs/PRODUCT-DECISIONS.md)中对应功能，先查再改 |
+| 接续未完成工作 | [交接](docs/HANDOFF.md)的待验项 |
+| 改 UI | [GPUI 实现](docs/ui-guidelines.md)，布局和验收查[界面规范](docs/ui-system-spec.md) |
+| 改工作区、IPC、Hook、me3 | [架构与运行安全](docs/architecture.md) |
+| 改存档或 Boss 重战 | [存档边界](docs/save-vault-integration-spec.md)或[重战规则](docs/boss-rematch.md) |
 
-| Document | Read When |
-| :--- | :--- |
-| [docs/architecture.md](docs/architecture.md) | Adding/modifying crates, IPC protocol, seams, `SaveGuard`, `hook/` engine hooks, or `me3` integration |
-| [docs/ui-guidelines.md](docs/ui-guidelines.md) | Designing or editing `app/` GPUI views, color tokens, layout, or user-facing Chinese text |
+## 始终遵守
+
+- 用户最新明确决定优先。不得把有意行为当缺陷。重大风险先说明影响。新决定或反转同步更新对应条目和简短变更记录，不把建议写成决定。
+- 技术问题先查源码和测试。不确定的机制或交互再对照成熟工具。只更新受影响的文档，不追加逐轮日志。
+- 先查 `git status --short`，保护已有改动。仅用隔离存档、配置和库。仅存档管理可创建备份。
+- Hook 保持独立工作区。引擎操作受主线程和角色就绪检查约束。重建 DLL 前关闭游戏。只用 `D:\me3-windows-amd64`，未经明确授权不碰桌面 Mod 环境。
+- 保留 Boss 复活研究，包括 `target/` 内的资料。禁止全量清理。清理前核对路径、排除链接，独有资料先复制并校验。不得用宽泛忽略规则隐藏源码。
+
+## 开发与验证
+
+优先使用 PowerShell 7（`pwsh`）。需兼容 Windows PowerShell 5.1 的脚本避免 `&&` 和 `||`，检查 `$LASTEXITCODE`。
+
+- 日常复用 `target/`，运行 `cargo build --locked`。Hook 单独使用 `hook/target/`。应用 Release 限里程碑或体积测量，零警告。
+- 按改动验证。主工作区用 `cargo test --locked --workspace`，Hook 用 `cargo test --locked --manifest-path hook/Cargo.toml --all-targets`。核心测试不得依赖游戏或 GPU。
+- 临时构建用仓外独立 `CARGO_TARGET_DIR`，测试和截图用临时目录，结束清理。手写工具与研究数据不要放入构建目录。

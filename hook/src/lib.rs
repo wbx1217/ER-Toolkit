@@ -1,4 +1,10 @@
 mod aob;
+mod arena;
+mod challenge;
+#[path = "../../crates/er-trainer-core/src/encounters.rs"]
+mod encounters;
+mod fall;
+mod hud_stream;
 mod modifiers;
 mod ops;
 mod parry;
@@ -67,16 +73,25 @@ fn log_raw(msg: &str) {
                 .map(|d| d.as_millis())
                 .unwrap_or(0)
         });
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path()) {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+    {
         let _ = writeln!(file, "[+{elapsed_ms}ms] {msg}");
     }
 }
 
-type QueuedRequest = (HookRequest, mpsc::Sender<HookResponse>, Option<Arc<AtomicBool>>);
+type QueuedRequest = (
+    HookRequest,
+    mpsc::Sender<HookResponse>,
+    Option<Arc<AtomicBool>>,
+);
 
 struct MainThreadDispatcher {
     // Lock-free idle fast path: checked in FrameEnd before touching any mutex or game memory.
     has_work: AtomicBool,
+    idle_reconcile_ticks: std::sync::atomic::AtomicU8,
     queue: Mutex<VecDeque<QueuedRequest>>,
 }
 
@@ -84,6 +99,7 @@ impl MainThreadDispatcher {
     fn new() -> Self {
         Self {
             has_work: AtomicBool::new(false),
+            idle_reconcile_ticks: std::sync::atomic::AtomicU8::new(0),
             queue: Mutex::new(VecDeque::new()),
         }
     }
@@ -153,6 +169,30 @@ impl MainThreadDispatcher {
     }
 
     fn run_frame(&self, rollback: &mut RollbackManager) {
+        if !self.has_work.load(Ordering::Acquire) {
+            let tick = self.idle_reconcile_ticks.load(Ordering::Relaxed).wrapping_add(1);
+            if tick >= 60 {
+                self.idle_reconcile_ticks.store(0, Ordering::Relaxed);
+                if let Some(player) = ops::main_player_mut() {
+                    let session = modifiers::current_session_id();
+                    if session != 0 {
+                        let bp = player.block_position;
+                        rollback.rematches.reconcile(
+                            session,
+                            i32::from(player.current_block_id),
+                            [bp.x, bp.y, bp.z],
+                        );
+                        if rollback.has_continuous_work() {
+                            self.has_work.store(true, Ordering::Release);
+                        }
+                    }
+                }
+            } else {
+                self.idle_reconcile_ticks.store(tick, Ordering::Relaxed);
+            }
+            return;
+        }
+        self.idle_reconcile_ticks.store(0, Ordering::Relaxed);
         self.drain_and_process(
             rollback,
             ops::handle_request,
@@ -161,12 +201,13 @@ impl MainThreadDispatcher {
     }
 }
 
-fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
+pub(crate) static NEW_CLIENT: std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>, on_disconnect: impl Fn()) {
     log_line(&format!("starting named pipe server at {PIPE_NAME}"));
     loop {
         let mut pipe = match pipe::PipeServer::create_and_wait(PIPE_NAME) {
             Ok(p) => {
-                log_line("client connected");
+                NEW_CLIENT.store(true,Ordering::Release);log_line("client connected");
                 p
             }
             Err(e) => {
@@ -184,24 +225,39 @@ fn run_pipe_server(dispatcher: Arc<MainThreadDispatcher>) {
                     break;
                 }
             };
-            let resp = dispatcher.dispatch(req, Some(Duration::from_secs(2)), true);
+            let resp = if matches!(
+                req,
+                HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll)
+            ) {
+                dispatcher.dispatch(req, None, false)
+            } else {
+                dispatcher.dispatch(req, Some(Duration::from_secs(2)), true)
+            };
             if let Err(e) = er_protocol::write_frame(&mut pipe, &resp) {
                 log_line(&format!("pipe write error: {e}"));
                 break;
             }
         }
 
-        let _ = dispatcher.dispatch(
+        on_disconnect();
+        let result = dispatcher.dispatch(
             HookRequest::RunAction(er_protocol::ActionCommand::RollbackAll),
-            Some(Duration::from_secs(3)),
+            None,
             false,
         );
-        log_line("rollback complete; awaiting next client");
+        if result == HookResponse::Ack {
+            log_line("rollback complete; awaiting next client");
+        } else {
+            log_line(&format!("rollback pending or failed: {result:?}"));
+        }
     }
 }
 
 fn bootstrap() {
     log_init();
+    parry::start_writer();
+    #[cfg(feature = "hud-study")]
+    target::study::start_writer();
     let cs_task = match CSTaskImp::wait_for_instance(Duration::from_secs(60)) {
         Ok(t) => t,
         Err(e) => {
@@ -214,9 +270,15 @@ fn bootstrap() {
     let task_dispatcher = Arc::clone(&dispatcher);
     let mut rollback = RollbackManager::default();
 
+    let publisher = er_hud_link::Publisher::create();
+    let disconnect = publisher.as_ref().map(|p| p.disconnect_handler());
+    let mut stream = publisher.map(hud_stream::HudStream::new);
     let handle = cs_task.run_recurring(
         move |_data: &FD4TaskData| {
             task_dispatcher.run_frame(&mut rollback);
+            if let Some(stream) = &mut stream {
+                stream.tick();
+            }
         },
         CSTaskGroupIndex::FrameEnd,
     );
@@ -231,7 +293,11 @@ fn bootstrap() {
     let _ = DRAW_TASK_GUARD.set(SendHandle(draw_handle));
 
     log_line("FrameEnd and ChrIns_PostPhysics tasks registered (idle fast path active)");
-    run_pipe_server(dispatcher);
+    run_pipe_server(dispatcher, move || {
+        if let Some(reset) = &disconnect {
+            reset();
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -262,11 +328,8 @@ mod tests {
         let mut rollback = RollbackManager::default();
         let mut seen = Vec::new();
 
-        let resp_cancelled = dispatcher.dispatch(
-            HookRequest::Ping,
-            Some(Duration::from_millis(10)),
-            true,
-        );
+        let resp_cancelled =
+            dispatcher.dispatch(HookRequest::Ping, Some(Duration::from_millis(10)), true);
         assert!(matches!(resp_cancelled, HookResponse::Error(_)));
 
         let resp_kept = dispatcher.dispatch(

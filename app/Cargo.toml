@@ -4,6 +4,33 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+er-hud-link = { path = "../crates/er-hud-link" }
+async-channel = "2.5"
+blake3 = "1"
 er-protocol = { path = "../crates/er-protocol" }
 er-trainer-core = { path = "../crates/er-trainer-core" }
+gracevault-core = { path = "../../ER-Save/gracevault-core" }
+gracevault-model = { path = "../../ER-Save/gracevault-model" }
+raw-window-handle = "0.6"
 gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+windows-capture = "1.5"
+winreg = "0.56"
+tray-icon = { version = "=0.27.0", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }

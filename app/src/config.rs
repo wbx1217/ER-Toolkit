@@ -4,12 +4,58 @@ use std::path::PathBuf;
 
 use er_trainer_core::FeatureRegistry;
 
+use crate::hotkeys::HotkeyMap;
+
 fn config_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Toolkit"))
 }
 
-fn legacy_config_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Modifier"))
+pub fn env_vault_dir_override() -> Option<PathBuf> {
+    std::env::var_os("ER_TOOLKIT_VAULT_DIR")
+        .filter(|ov| !ov.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn default_vault_dir() -> PathBuf {
+    if let Some(ov) = env_vault_dir_override() {
+        return ov;
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && !local.is_empty()
+    {
+        return PathBuf::from(local).join("ER-Toolkit").join("SaveVault");
+    }
+    PathBuf::from("SaveVault")
+}
+
+pub(crate) fn resolve_vault_dir_with(
+    env_override: Option<PathBuf>,
+    configured: &str,
+    fallback: PathBuf,
+) -> PathBuf {
+    if let Some(ov) = env_override {
+        return ov;
+    }
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        fallback
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+pub fn default_save_root() -> PathBuf {
+    if let Some(ov) = std::env::var_os("ER_TOOLKIT_SAVE_ROOT")
+        && !ov.is_empty()
+    {
+        return PathBuf::from(ov);
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA")
+        && !appdata.is_empty()
+    {
+        return PathBuf::from(appdata).join("EldenRing");
+    }
+    PathBuf::from("EldenRing")
 }
 
 fn read_config_file(name: &str) -> Option<String> {
@@ -18,7 +64,8 @@ fn read_config_file(name: &str) -> Option<String> {
         return fs::read_to_string(primary).ok();
     }
     // One-time read fallback from the pre-rename config directory.
-    let legacy = legacy_config_dir().map(|d| d.join(name))?;
+    let legacy =
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ER-Modifier").join(name))?;
     fs::read_to_string(legacy).ok()
 }
 
@@ -86,23 +133,23 @@ impl Default for HudLayout {
         // User-tuned baseline normalized from scale=115% to 100% (x1.15);
         // text_opacity stays a raw percentage.
         Self {
-            bar_w: 290.0,
-            bar_h: 26.5,
-            bar_gap: -0.6,
+            bar_w: 252.0,
+            bar_h: 23.0,
+            bar_gap: -0.5,
             section_gap: 0.0,
-            bar_font_sz: 12.7,
-            timer_font_sz: 12.7,
+            bar_font_sz: 11.0,
+            timer_font_sz: 11.0,
             text_opacity: 65.0,
-            dmg_icon_sz: 34.5,
-            dmg_gap: 0.6,
-            col_gap: 2.3,
-            dmg_font_sz: 8.6,
-            dmg_inset_r: 3.5,
-            dmg_inset_b: 4.0,
-            status_icon_sz: 32.2,
-            effect_bar_h: 28.8,
-            effect_icon_sz: 29.9,
-            effect_icon_gap: -3.5,
+            dmg_icon_sz: 30.0,
+            dmg_gap: 0.5,
+            col_gap: 2.0,
+            dmg_font_sz: 7.5,
+            dmg_inset_r: 1.0,
+            dmg_inset_b: 3.0,
+            status_icon_sz: 28.0,
+            effect_bar_h: 25.0,
+            effect_icon_sz: 26.0,
+            effect_icon_gap: -3.0,
         }
     }
 }
@@ -118,23 +165,159 @@ pub struct LayoutFieldSpec {
 }
 
 pub const HUD_LAYOUT_FIELDS: &[LayoutFieldSpec] = &[
-    LayoutFieldSpec { key: "bar_w", label: "长条宽度", min: 160.0, max: 480.0, step: 4.0, get: |l| l.bar_w, set: |l, v| l.bar_w = v },
-    LayoutFieldSpec { key: "bar_h", label: "状态条高度", min: 14.0, max: 48.0, step: 1.0, get: |l| l.bar_h, set: |l, v| l.bar_h = v },
-    LayoutFieldSpec { key: "bar_gap", label: "长条间距", min: -4.0, max: 12.0, step: 0.5, get: |l| l.bar_gap, set: |l, v| l.bar_gap = v },
-    LayoutFieldSpec { key: "section_gap", label: "区块间距", min: 0.0, max: 16.0, step: 0.5, get: |l| l.section_gap, set: |l, v| l.section_gap = v },
-    LayoutFieldSpec { key: "bar_font_sz", label: "条内字号", min: 7.0, max: 22.0, step: 0.5, get: |l| l.bar_font_sz, set: |l, v| l.bar_font_sz = v },
-    LayoutFieldSpec { key: "timer_font_sz", label: "回韧字号", min: 7.0, max: 20.0, step: 0.5, get: |l| l.timer_font_sz, set: |l, v| l.timer_font_sz = v },
-    LayoutFieldSpec { key: "text_opacity", label: "文字不透明%", min: 30.0, max: 100.0, step: 5.0, get: |l| l.text_opacity, set: |l, v| l.text_opacity = v },
-    LayoutFieldSpec { key: "dmg_icon_sz", label: "抗性图标", min: 18.0, max: 56.0, step: 1.0, get: |l| l.dmg_icon_sz, set: |l, v| l.dmg_icon_sz = v },
-    LayoutFieldSpec { key: "dmg_gap", label: "抗性间距", min: 0.0, max: 10.0, step: 0.5, get: |l| l.dmg_gap, set: |l, v| l.dmg_gap = v },
-    LayoutFieldSpec { key: "col_gap", label: "抗性与条间距", min: 0.0, max: 24.0, step: 1.0, get: |l| l.col_gap, set: |l, v| l.col_gap = v },
-    LayoutFieldSpec { key: "dmg_font_sz", label: "抗性字号", min: 6.0, max: 16.0, step: 0.5, get: |l| l.dmg_font_sz, set: |l, v| l.dmg_font_sz = v },
-    LayoutFieldSpec { key: "dmg_inset_r", label: "抗性字右边距", min: 0.0, max: 12.0, step: 0.5, get: |l| l.dmg_inset_r, set: |l, v| l.dmg_inset_r = v },
-    LayoutFieldSpec { key: "dmg_inset_b", label: "抗性字底边距", min: 0.0, max: 12.0, step: 0.5, get: |l| l.dmg_inset_b, set: |l, v| l.dmg_inset_b = v },
-    LayoutFieldSpec { key: "status_icon_sz", label: "异常图标大小", min: 14.0, max: 48.0, step: 1.0, get: |l| l.status_icon_sz, set: |l, v| l.status_icon_sz = v },
-    LayoutFieldSpec { key: "effect_bar_h", label: "异常条高度", min: 14.0, max: 48.0, step: 1.0, get: |l| l.effect_bar_h, set: |l, v| l.effect_bar_h = v },
-    LayoutFieldSpec { key: "effect_icon_sz", label: "异常条图标", min: 16.0, max: 52.0, step: 1.0, get: |l| l.effect_icon_sz, set: |l, v| l.effect_icon_sz = v },
-    LayoutFieldSpec { key: "effect_icon_gap", label: "图标与条间距", min: -6.0, max: 12.0, step: 0.5, get: |l| l.effect_icon_gap, set: |l, v| l.effect_icon_gap = v },
+    LayoutFieldSpec {
+        key: "bar_w",
+        label: "长条宽度",
+        min: 160.0,
+        max: 480.0,
+        step: 4.0,
+        get: |l| l.bar_w,
+        set: |l, v| l.bar_w = v,
+    },
+    LayoutFieldSpec {
+        key: "bar_h",
+        label: "状态条高度",
+        min: 14.0,
+        max: 48.0,
+        step: 1.0,
+        get: |l| l.bar_h,
+        set: |l, v| l.bar_h = v,
+    },
+    LayoutFieldSpec {
+        key: "bar_gap",
+        label: "长条间距",
+        min: -4.0,
+        max: 12.0,
+        step: 0.5,
+        get: |l| l.bar_gap,
+        set: |l, v| l.bar_gap = v,
+    },
+    LayoutFieldSpec {
+        key: "section_gap",
+        label: "区块间距",
+        min: 0.0,
+        max: 16.0,
+        step: 0.5,
+        get: |l| l.section_gap,
+        set: |l, v| l.section_gap = v,
+    },
+    LayoutFieldSpec {
+        key: "bar_font_sz",
+        label: "条内字号",
+        min: 7.0,
+        max: 22.0,
+        step: 0.5,
+        get: |l| l.bar_font_sz,
+        set: |l, v| l.bar_font_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "timer_font_sz",
+        label: "回韧字号",
+        min: 7.0,
+        max: 20.0,
+        step: 0.5,
+        get: |l| l.timer_font_sz,
+        set: |l, v| l.timer_font_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "text_opacity",
+        label: "文字不透明%",
+        min: 30.0,
+        max: 100.0,
+        step: 5.0,
+        get: |l| l.text_opacity,
+        set: |l, v| l.text_opacity = v,
+    },
+    LayoutFieldSpec {
+        key: "dmg_icon_sz",
+        label: "抗性图标",
+        min: 18.0,
+        max: 56.0,
+        step: 1.0,
+        get: |l| l.dmg_icon_sz,
+        set: |l, v| l.dmg_icon_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "dmg_gap",
+        label: "抗性间距",
+        min: 0.0,
+        max: 10.0,
+        step: 0.5,
+        get: |l| l.dmg_gap,
+        set: |l, v| l.dmg_gap = v,
+    },
+    LayoutFieldSpec {
+        key: "col_gap",
+        label: "抗性与条间距",
+        min: 0.0,
+        max: 24.0,
+        step: 1.0,
+        get: |l| l.col_gap,
+        set: |l, v| l.col_gap = v,
+    },
+    LayoutFieldSpec {
+        key: "dmg_font_sz",
+        label: "抗性字号",
+        min: 6.0,
+        max: 16.0,
+        step: 0.5,
+        get: |l| l.dmg_font_sz,
+        set: |l, v| l.dmg_font_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "dmg_inset_r",
+        label: "抗性字右边距",
+        min: 0.0,
+        max: 12.0,
+        step: 0.5,
+        get: |l| l.dmg_inset_r,
+        set: |l, v| l.dmg_inset_r = v,
+    },
+    LayoutFieldSpec {
+        key: "dmg_inset_b",
+        label: "抗性字底边距",
+        min: 0.0,
+        max: 12.0,
+        step: 0.5,
+        get: |l| l.dmg_inset_b,
+        set: |l, v| l.dmg_inset_b = v,
+    },
+    LayoutFieldSpec {
+        key: "status_icon_sz",
+        label: "异常图标大小",
+        min: 14.0,
+        max: 48.0,
+        step: 1.0,
+        get: |l| l.status_icon_sz,
+        set: |l, v| l.status_icon_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "effect_bar_h",
+        label: "异常条高度",
+        min: 14.0,
+        max: 48.0,
+        step: 1.0,
+        get: |l| l.effect_bar_h,
+        set: |l, v| l.effect_bar_h = v,
+    },
+    LayoutFieldSpec {
+        key: "effect_icon_sz",
+        label: "异常条图标",
+        min: 16.0,
+        max: 52.0,
+        step: 1.0,
+        get: |l| l.effect_icon_sz,
+        set: |l, v| l.effect_icon_sz = v,
+    },
+    LayoutFieldSpec {
+        key: "effect_icon_gap",
+        label: "图标与条间距",
+        min: -6.0,
+        max: 12.0,
+        step: 0.5,
+        get: |l| l.effect_icon_gap,
+        set: |l, v| l.effect_icon_gap = v,
+    },
 ];
 
 impl HudLayout {
@@ -184,7 +367,6 @@ pub struct HudConfig {
     pub pos_rel: Option<(f32, f32)>,
     pub opacity: u8,
     pub scale: u8,
-    pub poll_hz: u8,
     pub show_hp: bool,
     pub show_fp: bool,
     pub show_stamina: bool,
@@ -203,11 +385,10 @@ pub struct HudConfig {
 impl Default for HudConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
-            pos_rel: None,
+            enabled: true,
+            pos_rel: Some((0.7391, 0.0028)),
             opacity: 100,
             scale: 100,
-            poll_hz: 20,
             show_hp: true,
             show_fp: true,
             show_stamina: true,
@@ -225,29 +406,58 @@ impl Default for HudConfig {
     }
 }
 
-type HudFlagField = (&'static str, fn(&HudConfig) -> bool, fn(&mut HudConfig, bool));
+type HudFlagField = (
+    &'static str,
+    fn(&HudConfig) -> bool,
+    fn(&mut HudConfig, bool),
+);
 
 const HUD_FLAG_FIELDS: &[HudFlagField] = &[
     ("hp", |c| c.show_hp, |c, v| c.show_hp = v),
     ("fp", |c| c.show_fp, |c, v| c.show_fp = v),
     ("stamina", |c| c.show_stamina, |c, v| c.show_stamina = v),
     ("stagger", |c| c.show_stagger, |c, v| c.show_stagger = v),
-    ("stagger_timer", |c| c.show_stagger_timer, |c, v| c.show_stagger_timer = v),
+    (
+        "stagger_timer",
+        |c| c.show_stagger_timer,
+        |c, v| c.show_stagger_timer = v,
+    ),
     ("dmg_grid", |c| c.show_dmg_grid, |c, v| c.show_dmg_grid = v),
-    ("dynamic_mults", |c| c.use_dynamic_mults, |c, v| c.use_dynamic_mults = v),
-    ("best_effects", |c| c.show_best_effects, |c, v| c.show_best_effects = v),
-    ("immune_effects", |c| c.show_immune_effects, |c, v| c.show_immune_effects = v),
-    ("effect_bars", |c| c.show_effect_bars, |c, v| c.show_effect_bars = v),
-    ("hide_blight_madness", |c| c.hide_blight_madness, |c, v| c.hide_blight_madness = v),
-    ("hide_bar_text", |c| c.hide_bar_text, |c, v| c.hide_bar_text = v),
+    (
+        "dynamic_mults",
+        |c| c.use_dynamic_mults,
+        |c, v| c.use_dynamic_mults = v,
+    ),
+    (
+        "best_effects",
+        |c| c.show_best_effects,
+        |c, v| c.show_best_effects = v,
+    ),
+    (
+        "immune_effects",
+        |c| c.show_immune_effects,
+        |c, v| c.show_immune_effects = v,
+    ),
+    (
+        "effect_bars",
+        |c| c.show_effect_bars,
+        |c, v| c.show_effect_bars = v,
+    ),
+    (
+        "hide_blight_madness",
+        |c| c.hide_blight_madness,
+        |c, v| c.hide_blight_madness = v,
+    ),
+    (
+        "hide_bar_text",
+        |c| c.hide_bar_text,
+        |c, v| c.hide_bar_text = v,
+    ),
 ];
 
 impl HudConfig {
-    pub fn normalize_poll_hz(hz: u8) -> u8 {
-        match hz {
-            15 | 20 | 30 => hz,
-            _ => 20,
-        }
+    pub fn render_scale(&self) -> f32 {
+        self.scale.clamp(75, 140) as f32 / 100.0 * 1.15
     }
 
     fn flags_csv(&self) -> String {
@@ -284,11 +494,16 @@ pub struct AppConfig {
     pub mini_show_speed: bool,
     pub mini_show_damage: bool,
     pub mini_show_slots: bool,
-    pub hotkey_mode: String,
+    pub hotkeys: HotkeyMap,
     pub launch_mode: String,
     pub launch_custom_path: String,
     pub mini_pos: Option<(i32, i32)>,
+    pub vault_dir: String,
+    pub mini_show_quick_save: bool,
+    pub close_behavior: String,
+    pub save_inspector_w: f32,
     pub hud: HudConfig,
+    pub memory: crate::trainer_memory::TrainerMemory,
 }
 
 impl Default for AppConfig {
@@ -306,16 +521,29 @@ impl Default for AppConfig {
             mini_show_speed: true,
             mini_show_damage: true,
             mini_show_slots: true,
-            hotkey_mode: "alt".to_string(),
+            hotkeys: HotkeyMap::default(),
             launch_mode: "me3".to_string(),
             launch_custom_path: String::new(),
             mini_pos: None,
+            vault_dir: String::new(),
+            mini_show_quick_save: true,
+            close_behavior: "ask".to_string(),
+            save_inspector_w: 288.0,
             hud: HudConfig::default(),
+            memory: Default::default(),
         }
     }
 }
 
 impl AppConfig {
+    pub fn resolved_vault_dir(&self) -> PathBuf {
+        resolve_vault_dir_with(
+            env_vault_dir_override(),
+            &self.vault_dir,
+            default_vault_dir(),
+        )
+    }
+
     pub fn load() -> Self {
         let Some(raw) = read_config_file("config.tsv") else {
             return Self::default();
@@ -327,6 +555,13 @@ impl AppConfig {
         let mut cfg = Self::default();
         let mut has_opacity = false;
         let mut legacy_alpha = false;
+        let mut has_new_hotkey_map = false;
+        let mut has_legacy_hotkeys = false;
+        let mut legacy_hk_mode = "alt".to_string();
+        let mut legacy_save_hk_enabled = true;
+        let mut legacy_save_hk = "F8".to_string();
+        let mut legacy_star_hk = "Shift+F8".to_string();
+        let mut legacy_restore_hk = "F9".to_string();
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('\t') else {
                 continue;
@@ -334,7 +569,10 @@ impl AppConfig {
             match k {
                 "hidden" => {
                     for name in v.split(',').filter(|s| !s.is_empty()) {
-                        cfg.hidden_modules.insert(name.to_string());
+                        // `saves` is a non-hideable foundational module.
+                        if name != "saves" {
+                            cfg.hidden_modules.insert(name.to_string());
+                        }
                     }
                 }
                 // Intentionally ignore legacy Havok-space `saved_pos` / `slot_0..2` keys.
@@ -399,10 +637,56 @@ impl AppConfig {
                         }
                     }
                 }
-                "hotkeys" => cfg.hotkey_mode = v.to_lowercase(),
+                "hotkeys_enabled" => cfg.hotkeys.enabled = v != "0" && v != "false",
+                "hotkey_map" => {
+                    has_new_hotkey_map = true;
+                    cfg.hotkeys.bindings = HotkeyMap::parse_bindings(v);
+                }
+                "save_inspector_w" => {
+                    if let Ok(w) = v.parse::<f32>()
+                        && w.is_finite()
+                    {
+                        cfg.save_inspector_w = w.clamp(260.0, 520.0);
+                    }
+                }
+                "hotkeys" => {
+                    has_legacy_hotkeys = true;
+                    legacy_hk_mode = v.to_lowercase();
+                }
                 "launch_mode" => cfg.launch_mode = v.to_lowercase(),
                 "launch_custom" => cfg.launch_custom_path = v.to_string(),
                 "mini_pos" => cfg.mini_pos = parse_screen_pos(v),
+                "vault_dir" => cfg.vault_dir = v.trim().to_string(),
+                "mini_quick_save" => cfg.mini_show_quick_save = v != "0" && v != "false",
+                "close_behavior" => {
+                    cfg.close_behavior = match v {
+                        "tray" | "exit" => v.to_string(),
+                        _ => "ask".to_string(),
+                    };
+                }
+                "save_hk_enabled" => {
+                    has_legacy_hotkeys = true;
+                    legacy_save_hk_enabled = v != "0" && v != "false";
+                }
+                "save_hk_save" => {
+                    has_legacy_hotkeys = true;
+                    if !v.trim().is_empty() {
+                        legacy_save_hk = v.trim().to_string();
+                    }
+                }
+                "save_hk_star" => {
+                    has_legacy_hotkeys = true;
+                    if !v.trim().is_empty() {
+                        legacy_star_hk = v.trim().to_string();
+                    }
+                }
+                "save_hk_restore" => {
+                    has_legacy_hotkeys = true;
+                    if !v.trim().is_empty() {
+                        legacy_restore_hk = v.trim().to_string();
+                    }
+                }
+                "trainer_memory" => cfg.memory = crate::trainer_memory::TrainerMemory::decode(v),
                 "hud_enabled" => cfg.hud.enabled = v == "1" || v == "true",
                 "hud_pos" => cfg.hud.pos_rel = parse_rel_pos(v),
                 "hud_opacity" => {
@@ -410,16 +694,18 @@ impl AppConfig {
                         cfg.hud.opacity = pct.clamp(40, 100);
                     }
                 }
-                "hud_scale" => {
+                "hud_scale" | "hud_scale_pct" => {
                     if let Ok(pct) = v.parse::<u16>() {
+                        // Legacy percentages used a smaller base. Save under a new key to convert once.
+                        let pct = if k == "hud_scale" {
+                            (pct as f32 / 1.15).round() as u16
+                        } else {
+                            pct
+                        };
                         cfg.hud.scale = pct.clamp(75, 140) as u8;
                     }
                 }
-                "hud_poll_hz" => {
-                    if let Ok(hz) = v.parse::<u8>() {
-                        cfg.hud.poll_hz = HudConfig::normalize_poll_hz(hz);
-                    }
-                }
+                "hud_poll_hz" => {}
                 "hud_flags" => cfg.hud.apply_flags_csv(v),
                 "hud_layout" => cfg.hud.layout.apply_kv_csv(v),
                 _ => {}
@@ -428,15 +714,31 @@ impl AppConfig {
         if !has_opacity && legacy_alpha {
             cfg.mini_opacity = 80;
         }
+        if !has_new_hotkey_map && has_legacy_hotkeys {
+            cfg.hotkeys = HotkeyMap::from_legacy(
+                &legacy_hk_mode,
+                legacy_save_hk_enabled,
+                &legacy_save_hk,
+                &legacy_star_hk,
+                &legacy_restore_hk,
+            );
+        }
         cfg
     }
 
     pub fn serialize(&self) -> String {
-        let mut lines = Vec::new();
+        let mut lines = vec![format!("trainer_memory\t{}", self.memory.encode())];
         if !self.hidden_modules.is_empty() {
-            let mut hidden: Vec<&str> = self.hidden_modules.iter().map(String::as_str).collect();
+            let mut hidden: Vec<&str> = self
+                .hidden_modules
+                .iter()
+                .map(String::as_str)
+                .filter(|s| *s != "saves")
+                .collect();
             hidden.sort_unstable();
-            lines.push(format!("hidden\t{}", hidden.join(",")));
+            if !hidden.is_empty() {
+                lines.push(format!("hidden\t{}", hidden.join(",")));
+            }
         }
         for (idx, slot) in self.saved_slots.iter().enumerate() {
             if let Some(([x, y, z], block)) = slot {
@@ -472,7 +774,10 @@ impl AppConfig {
             "auto_mini\t{}",
             if self.auto_mini_in_world { "1" } else { "0" }
         ));
-        lines.push(format!("mini_opacity\t{}", self.mini_opacity.clamp(40, 100)));
+        lines.push(format!(
+            "mini_opacity\t{}",
+            self.mini_opacity.clamp(40, 100)
+        ));
         lines.push(format!(
             "theme_mode\t{}",
             if self.theme_mode.eq_ignore_ascii_case("light") {
@@ -499,7 +804,15 @@ impl AppConfig {
             bars.push("slots");
         }
         lines.push(format!("mini_bars\t{}", bars.join(",")));
-        lines.push(format!("hotkeys\t{}", self.hotkey_mode));
+        lines.push(format!(
+            "hotkeys_enabled\t{}",
+            if self.hotkeys.enabled { "1" } else { "0" }
+        ));
+        lines.push(format!("hotkey_map\t{}", self.hotkeys.serialize_bindings()));
+        lines.push(format!(
+            "save_inspector_w\t{:.0}",
+            self.save_inspector_w.clamp(260.0, 520.0)
+        ));
         lines.push(format!("launch_mode\t{}", self.launch_mode));
         if !self.launch_custom_path.is_empty() {
             lines.push(format!("launch_custom\t{}", self.launch_custom_path));
@@ -507,30 +820,41 @@ impl AppConfig {
         if let Some((x, y)) = self.mini_pos {
             lines.push(format!("mini_pos\t{x},{y}"));
         }
+        if !self.vault_dir.trim().is_empty() {
+            lines.push(format!("vault_dir\t{}", self.vault_dir.trim()));
+        }
+        lines.push(format!(
+            "mini_quick_save\t{}",
+            if self.mini_show_quick_save { "1" } else { "0" }
+        ));
+        lines.push(format!(
+            "close_behavior\t{}",
+            match self.close_behavior.as_str() {
+                "tray" | "exit" => self.close_behavior.as_str(),
+                _ => "ask",
+            }
+        ));
         lines.push(format!(
             "hud_enabled\t{}",
             if self.hud.enabled { "1" } else { "0" }
         ));
         if let Some((rx, ry)) = self.hud.pos_rel {
             lines.push(format!("hud_pos\t{rx:.4},{ry:.4}"));
+        } else {
+            lines.push("hud_pos\tauto".into());
         }
         lines.push(format!("hud_opacity\t{}", self.hud.opacity.clamp(40, 100)));
-        lines.push(format!("hud_scale\t{}", self.hud.scale.clamp(75, 140)));
-        lines.push(format!(
-            "hud_poll_hz\t{}",
-            HudConfig::normalize_poll_hz(self.hud.poll_hz)
-        ));
+        lines.push(format!("hud_scale_pct\t{}", self.hud.scale.clamp(75, 140)));
         lines.push(format!("hud_flags\t{}", self.hud.flags_csv()));
         lines.push(format!("hud_layout\t{}", self.hud.layout.to_kv_csv()));
         lines.join("\n")
     }
 
-    pub fn save(&self) {
-        let Some(dir) = config_dir() else {
-            return;
-        };
-        let _ = fs::create_dir_all(&dir);
-        let _ = fs::write(dir.join("config.tsv"), self.serialize());
+    pub fn save(&self) -> Result<(), String> {
+        let dir = config_dir().ok_or("找不到配置目录")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        gracevault_core::storage::atomic_write(&dir.join("config.tsv"), self.serialize().as_bytes())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -576,7 +900,12 @@ mod tests {
         assert_eq!(cfg.saved_slots[0], None);
         assert_eq!(cfg.saved_slots[1], None);
         assert_eq!(cfg.mini_opacity, 80);
-        assert_eq!(cfg.hotkey_mode, "fn");
+        assert_eq!(
+            cfg.hotkeys.binding(crate::hotkeys::HotkeyAction::Feature(
+                er_protocol::ids::GOD_MODE.0
+            )),
+            Some("F1")
+        );
     }
 
     #[test]
@@ -594,7 +923,7 @@ mod tests {
             mini_show_speed: true,
             mini_show_damage: false,
             mini_show_slots: true,
-            hotkey_mode: "alt".into(),
+            save_inspector_w: 380.0,
             launch_mode: "steam".into(),
             launch_custom_path: "D:\\Tools\\mod.exe".into(),
             mini_pos: Some((120, 480)),
@@ -644,6 +973,55 @@ mod tests {
     }
 
     #[test]
+    fn saves_module_is_never_hidden() {
+        let mut cfg = AppConfig::parse("hidden\tmods,saves,compendium\n");
+        assert!(!cfg.hidden_modules.contains("saves"));
+        assert!(cfg.hidden_modules.contains("mods"));
+        assert!(cfg.hidden_modules.contains("compendium"));
+
+        cfg.hidden_modules.insert("saves".into());
+        let saved = cfg.serialize();
+        assert!(!saved.contains("saves"));
+        assert!(saved.contains("compendium"));
+
+        let parsed = AppConfig::parse(&format!(
+            "{saved}\nvault_dir\tD:\\Backups\\ER\ntrainer_guard_backup\t0\nmini_quick_save\t0\nclose_behavior\ttray\nsave_inspector_w\t999\n"
+        ));
+        assert_eq!(parsed.vault_dir, r"D:\Backups\ER");
+        assert!(!parsed.serialize().contains("trainer_guard_backup"));
+        assert!(!parsed.mini_show_quick_save);
+        assert_eq!(parsed.close_behavior, "tray");
+        assert_eq!(parsed.save_inspector_w, 520.0);
+        assert!(parsed.hotkeys.enabled);
+        assert_eq!(
+            AppConfig::parse("close_behavior\tbogus\n").close_behavior,
+            "ask"
+        );
+        assert_eq!(
+            AppConfig::parse("save_inspector_w\t12\n").save_inspector_w,
+            260.0
+        );
+    }
+
+    #[test]
+    fn env_vault_dir_override_takes_precedence_over_configured_path() {
+        let fallback = PathBuf::from(r"C:\Default\SaveVault");
+        let env_dir = PathBuf::from(r"D:\Sandbox\Vault");
+        assert_eq!(
+            resolve_vault_dir_with(Some(env_dir.clone()), r"E:\Custom\Vault", fallback.clone()),
+            env_dir
+        );
+        assert_eq!(
+            resolve_vault_dir_with(None, r"E:\Custom\Vault", fallback.clone()),
+            PathBuf::from(r"E:\Custom\Vault")
+        );
+        assert_eq!(
+            resolve_vault_dir_with(None, "   ", fallback.clone()),
+            fallback
+        );
+    }
+
+    #[test]
     fn parse_pos_rejects_non_finite_and_zero() {
         assert_eq!(parse_pos("NaN,1.0,2.0,10"), None);
         assert_eq!(parse_pos("inf,1.0,2.0,10"), None);
@@ -654,11 +1032,12 @@ mod tests {
     #[test]
     fn hud_config_roundtrips_and_clamps() {
         let mut cfg = AppConfig::default();
-        assert!(!cfg.hud.enabled);
-        assert_eq!(cfg.hud.pos_rel, None);
+        assert!(cfg.hud.enabled);
+        assert_eq!(cfg.hud.pos_rel, Some((0.7391, 0.0028)));
+        assert_eq!(cfg.hud.render_scale(), 1.15);
+        assert_eq!(AppConfig::parse("hud_scale\t115").hud.scale, 100);
         assert_eq!(cfg.hud.opacity, 100);
         assert_eq!(cfg.hud.scale, 100);
-        assert_eq!(cfg.hud.poll_hz, 20);
         assert!(cfg.hud.show_hp && cfg.hud.show_fp && cfg.hud.show_stamina && cfg.hud.show_stagger);
         assert!(cfg.hud.show_stagger_timer && cfg.hud.show_dmg_grid && cfg.hud.use_dynamic_mults);
         assert!(!cfg.hud.hide_blight_madness && !cfg.hud.hide_bar_text);
@@ -669,7 +1048,6 @@ mod tests {
             pos_rel: Some((0.725, 0.125)),
             opacity: 75,
             scale: 115,
-            poll_hz: 30,
             show_hp: true,
             show_fp: false,
             show_stamina: false,
@@ -701,11 +1079,13 @@ mod tests {
         assert_eq!(clamped.hud.pos_rel, Some((0.98, 0.0)));
         assert_eq!(clamped.hud.opacity, 40);
         assert_eq!(clamped.hud.scale, 140);
-        assert_eq!(clamped.hud.poll_hz, 20);
         assert!(!clamped.hud.show_hp && !clamped.hud.show_dmg_grid);
         assert_eq!(clamped.hud.layout.bar_w, 480.0);
         assert_eq!(clamped.hud.layout.bar_gap, -4.0);
         assert_eq!(clamped.hud.layout.text_opacity, 30.0);
-        assert_eq!(clamped.hud.layout.dmg_icon_sz, HudLayout::default().dmg_icon_sz);
+        assert_eq!(
+            clamped.hud.layout.dmg_icon_sz,
+            HudLayout::default().dmg_icon_sz
+        );
     }
 }

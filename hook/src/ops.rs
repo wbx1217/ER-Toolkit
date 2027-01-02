@@ -1,6 +1,6 @@
 use eldenring::cs::{
-    CSEventFlagMan, CSEventManImp, ChrInsExt, GameDataMan, PlayerGameData, PlayerIns,
-    TimeTransitionParams, WorldAreaTime, WorldChrMan, WorldChrManDbg, WorldChrManDbgFlags,
+    CSEventFlagMan, ChrInsExt, GameDataMan, PlayerGameData, PlayerIns, WorldAreaTime, WorldChrMan,
+    WorldChrManDbg, WorldChrManDbgFlags,
 };
 use eldenring::position::{BlockPosition, PositionDelta};
 use er_protocol::{
@@ -11,8 +11,8 @@ use fromsoftware_shared::FromStatic;
 
 use crate::log_line;
 use crate::modifiers::{
-    SENTRY_TORCH_SPEFFECT_ID, apply_light_mode, current_session_id, is_player_locomoting,
-    reset_player_and_mount_speed, restore_scaled_buffs, rollback_all, sanitize_time_multiplier,
+    SENTRY_TORCH_SPEFFECT_ID, apply_light_mode, current_session_id, restore_scaled_buffs,
+    rollback_all, sanitize_time_multiplier, update_hit, update_speed,
 };
 use crate::parry;
 use crate::patch;
@@ -33,11 +33,7 @@ pub(crate) fn read_stealth_dbg_flags(flags: &WorldChrManDbgFlags) -> (bool, bool
     unsafe { (*base.add(0x08) != 0, *base.add(0x09) != 0) }
 }
 
-pub(crate) fn write_stealth_dbg_flags(
-    flags: &mut WorldChrManDbgFlags,
-    hide: bool,
-    silence: bool,
-) {
+pub(crate) fn write_stealth_dbg_flags(flags: &mut WorldChrManDbgFlags, hide: bool, silence: bool) {
     let base = flags as *mut WorldChrManDbgFlags as *mut u8;
     unsafe {
         *base.add(0x08) = u8::from(hide);
@@ -45,7 +41,7 @@ pub(crate) fn write_stealth_dbg_flags(
     }
 }
 
-fn to_overworld_absolute(pos: [f32; 3], block_id: u32) -> [f32; 3] {
+pub(crate) fn to_overworld_absolute(pos: [f32; 3], block_id: u32) -> [f32; 3] {
     let area = (block_id >> 24) & 0xFF;
     if area == 0x3C || area == 0x3D {
         let gx = ((block_id >> 16) & 0xFF) as f32;
@@ -105,11 +101,74 @@ pub(crate) fn dbg_flag_mut(flags: &mut WorldChrManDbgFlags, id: FeatureId) -> Op
 }
 
 pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookResponse {
+    crate::modifiers::sync_character(rollback);
+    if rollback.retry_cleanup
+        && matches!(
+            req,
+            HookRequest::SetFeature { .. }
+                | HookRequest::SessionFeature { .. }
+                | HookRequest::SessionAction { .. }
+                | HookRequest::RunAction(_)
+        )
+        && !matches!(req, HookRequest::RunAction(ActionCommand::RollbackAll))
+    {
+        return HookResponse::Error("上次修改尚未完全还原，请稍后重试".into());
+    }
     match req {
+        HookRequest::SessionFeature {
+            session_id,
+            id,
+            value,
+        } => {
+            if session_id == 0 || main_player_mut().is_none() || session_id != current_session_id()
+            {
+                return HookResponse::Error("角色已切换或离线，已取消修改".into());
+            }
+            set_feature(id, value, rollback)
+        }
+        HookRequest::SessionAction {
+            session_id,
+            cmd,
+            night,
+        } => {
+            if session_id == 0 || main_player_mut().is_none() || session_id != current_session_id()
+            {
+                return HookResponse::Error("角色已切换或离线，已取消操作".into());
+            }
+            if let ActionCommand::BossChallenge { boss, rematch } = cmd {
+                return crate::challenge::start(rollback, session_id, boss, rematch, night);
+            }
+            if night {
+                return HookResponse::Error("请更新 Boss 挑战模块".into());
+            }
+            run_action(cmd, rollback)
+        }
+        HookRequest::BossProgress => rollback.challenge.progress(),
+        HookRequest::BossFlags { session_id, flags } => {
+            if session_id == 0 || main_player_mut().is_none() || session_id != current_session_id()
+            {
+                return HookResponse::Error("角色已切换".into());
+            }
+            query_event_flags(flags)
+        }
         HookRequest::Ping => HookResponse::Pong,
         HookRequest::GetCapabilities => HookResponse::Capabilities(collect_capabilities(rollback)),
-        HookRequest::GetTelemetry => HookResponse::Telemetry(collect_telemetry(rollback)),
-        HookRequest::GetTargetSnapshot => HookResponse::Target(crate::target::sample_locked_target()),
+        HookRequest::GetTelemetry => {
+            let snap = collect_telemetry(rollback);
+            if crate::NEW_CLIENT.swap(false, std::sync::atomic::Ordering::AcqRel) || !snap.in_world
+            {
+                rollback.rematches.reset_observation();
+            }
+            if snap.in_world && !rollback.retry_cleanup {
+                rollback
+                    .rematches
+                    .reconcile(snap.session_id, snap.block_id, snap.pos);
+            }
+            HookResponse::Telemetry(snap)
+        }
+        HookRequest::GetTargetSnapshot => {
+            HookResponse::Target(crate::target::sample_locked_target())
+        }
         HookRequest::QueryEventFlags(flags) => query_event_flags(flags),
         HookRequest::DumpBonfires => world::dump_bonfires(),
         HookRequest::FetchLocalizedNames(ids) => world::fetch_localized_names(ids),
@@ -120,13 +179,16 @@ pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookR
 
 fn query_event_flags(flags: Vec<u32>) -> HookResponse {
     let Ok(mgr) = (unsafe { CSEventFlagMan::instance() }) else {
-        return HookResponse::EventFlags(Vec::new());
+        return HookResponse::Error("无法读取 Boss 状态".into());
     };
-    let out = flags
+    let values: Option<Vec<_>> = flags
         .into_iter()
-        .map(|f| (f, mgr.virtual_memory_flag.get_flag(f)))
+        .map(|id| crate::challenge::read(mgr, id).map(|value| (id, value)))
         .collect();
-    HookResponse::EventFlags(out)
+    match values {
+        Some(v) => HookResponse::EventFlags(v),
+        None => HookResponse::Error("无法读取完整 Boss 状态".into()),
+    }
 }
 
 fn collect_capabilities(rollback: &RollbackManager) -> Vec<FeatureCapability> {
@@ -162,8 +224,14 @@ fn collect_capabilities(rollback: &RollbackManager) -> Vec<FeatureCapability> {
         cap(ids::DISABLE_ENEMY_AI, dbg_ok, WAIT_MSG),
         cap(ids::IMMUNE_STATUS, true, WAIT_MSG),
         cap(ids::NO_RUNE_LOSS, no_rune_ok, VER_MSG),
+        cap(
+            ids::NO_FALL_DAMAGE,
+            crate::fall::available(rollback),
+            VER_MSG,
+        ),
         cap(ids::OUTGOING_DAMAGE_MULT, dmg_ok, VER_MSG),
         cap(ids::INCOMING_DAMAGE_MULT, dmg_ok, VER_MSG),
+        cap(ids::PARRY_DISPLAY, parry_assist_ok, VER_MSG),
         cap(ids::PARRY_ASSIST, parry_assist_ok, VER_MSG),
         cap(ids::FULL_FRAME_PARRY, full_parry_ok, VER_MSG),
         cap(ids::STEALTH_MODE, dbg_ok, WAIT_MSG),
@@ -196,6 +264,7 @@ fn collect_telemetry(rollback: &RollbackManager) -> TelemetrySnapshot {
         damage_out_mult: rollback.damage_out_mult,
         damage_in_mult: rollback.damage_in_mult,
         auto_pickup_range: rollback.auto_pickup_range,
+        parry_display: parry::display(),
         auto_pickup_mask: rollback.auto_pickup_mask,
         ..Default::default()
     };
@@ -237,8 +306,12 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
         let FeatureValue::Bool(enabled) = value else {
             return HookResponse::Error("参数类型不匹配".into());
         };
-        rollback.orig_dbg_flags.entry(id).or_insert(*slot);
-        *slot = enabled;
+        if enabled {
+            rollback.orig_dbg_flags.entry(id).or_insert(*slot);
+            *slot = true;
+        } else if let Some(old) = rollback.orig_dbg_flags.remove(&id) {
+            *slot = old;
+        }
         rollback.set_toggle_state(id, enabled);
         log_line(&format!("flag {:?} = {enabled}", id));
         return HookResponse::Ack;
@@ -275,7 +348,8 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                     .get_or_insert_with(|| read_stealth_dbg_flags(flags));
                 write_stealth_dbg_flags(flags, true, true);
             } else {
-                let (orig_hide, orig_silence) = rollback.orig_stealth.take().unwrap_or((false, false));
+                let (orig_hide, orig_silence) =
+                    rollback.orig_stealth.take().unwrap_or((false, false));
                 write_stealth_dbg_flags(flags, orig_hide, orig_silence);
             }
             rollback.set_toggle_state(ids::STEALTH_MODE, enabled);
@@ -287,10 +361,11 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             if let Some(player) = main_player_mut() {
                 let pgd = unsafe { player.player_game_data.as_mut() };
                 if enabled {
-                    rollback.orig_rune_arc_active.get_or_insert(pgd.rune_arc_active);
+                    rollback
+                        .orig_rune_arc_active
+                        .get_or_insert(pgd.rune_arc_active);
                     pgd.rune_arc_active = true;
-                } else {
-                    let orig = rollback.orig_rune_arc_active.take().unwrap_or(false);
+                } else if let Some(orig) = rollback.orig_rune_arc_active.take() {
                     pgd.rune_arc_active = orig;
                 }
                 rollback.great_rune_reset_pending = false;
@@ -302,7 +377,7 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
         (ids::GOD_MODE, FeatureValue::Bool(enabled)) => {
             rollback.god_mode_active = enabled;
             if let Some(player) = main_player_mut() {
-                player.chr_ins.debug_flags.set_disabled_hit(enabled);
+                update_hit(player, rollback);
                 rollback.god_mode_reset_pending = false;
             }
             rollback.set_toggle_state(ids::GOD_MODE, enabled);
@@ -318,6 +393,18 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             rollback.immune_status_active = enabled;
             rollback.set_toggle_state(ids::IMMUNE_STATUS, enabled);
             log_line(&format!("IMMUNE_STATUS = {enabled}"));
+            HookResponse::Ack
+        }
+        (ids::NO_FALL_DAMAGE, FeatureValue::Bool(enabled)) => {
+            let result = if enabled {
+                crate::fall::enable(rollback)
+            } else {
+                crate::fall::disable(rollback)
+            };
+            if let Err(msg) = result {
+                return HookResponse::Error(msg.into());
+            }
+            rollback.set_toggle_state(id, enabled);
             HookResponse::Ack
         }
         (ids::NO_RUNE_LOSS, FeatureValue::Bool(enabled)) => {
@@ -341,6 +428,13 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
                 Ok(()) => HookResponse::Ack,
                 Err(msg) => HookResponse::Error(msg),
             }
+        }
+        (ids::PARRY_DISPLAY, FeatureValue::Int(mask)) => {
+            if !(0..=i64::from(er_protocol::parry_display::ANALYSIS)).contains(&mask) {
+                return HookResponse::Error("无效的弹反显示设置".into());
+            }
+            parry::set_display(mask as u8);
+            HookResponse::Ack
         }
         (ids::PARRY_ASSIST, FeatureValue::Bool(enabled)) => {
             if enabled && !parry::can_parry_assist() {
@@ -383,18 +477,33 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
         }
         (ids::AUTO_PICKUP_RANGE, FeatureValue::Float(range)) => {
             pickup::set_range(range, rollback);
-            log_line(&format!("AUTO_PICKUP_RANGE = {:.2}", rollback.auto_pickup_range));
+            if rollback.pickup_ranges_restore_pending {
+                return HookResponse::Error("拾取范围尚未更新，正在重试".into());
+            }
+            log_line(&format!(
+                "AUTO_PICKUP_RANGE = {:.2}",
+                rollback.auto_pickup_range
+            ));
             HookResponse::Ack
         }
         (ids::AUTO_PICKUP_SKIP_MINE_STONES, FeatureValue::Bool(skip)) => {
             pickup::set_skip_mine_stones(skip, rollback);
+            if rollback.pickup_ranges_restore_pending {
+                return HookResponse::Error("拾取范围尚未更新，正在重试".into());
+            }
             rollback.set_toggle_state(ids::AUTO_PICKUP_SKIP_MINE_STONES, skip);
             log_line(&format!("AUTO_PICKUP_SKIP_MINE_STONES = {skip}"));
             HookResponse::Ack
         }
         (ids::AUTO_PICKUP_MASK, FeatureValue::Int(mask)) => {
             pickup::set_mask(mask as u8, rollback);
-            log_line(&format!("AUTO_PICKUP_MASK = 0x{:X}", rollback.auto_pickup_mask));
+            if rollback.pickup_ranges_restore_pending {
+                return HookResponse::Error("拾取范围尚未更新，正在重试".into());
+            }
+            log_line(&format!(
+                "AUTO_PICKUP_MASK = 0x{:X}",
+                rollback.auto_pickup_mask
+            ));
             HookResponse::Ack
         }
         (ids::FREEZE_TIME, FeatureValue::Bool(enabled)) => {
@@ -460,29 +569,9 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             let live = main_player_mut()
                 .map(|p| p.chr_ins.modules.behavior.animation_speed)
                 .unwrap_or(1.0);
-            if (clamped - 1.0).abs() <= 0.01 {
-                rollback.player_speed = None;
-                if let Some(player) = main_player_mut() {
-                    let is_mounted = player.chr_ins.modules.ride.is_mounted;
-                    reset_player_and_mount_speed(player);
-                    rollback.speed_reset_pending = false;
-                    rollback.mount_speed_reset_pending = !is_mounted;
-                } else {
-                    rollback.speed_reset_pending = true;
-                    rollback.mount_speed_reset_pending = true;
-                }
-            } else {
-                rollback.player_speed = Some(clamped);
-                rollback.speed_reset_pending = false;
-                rollback.mount_speed_reset_pending = false;
-                if let Some(player) = main_player_mut() {
-                    player.chr_ins.modules.behavior.animation_speed =
-                        if is_player_locomoting(player) {
-                            clamped
-                        } else {
-                            1.0
-                        };
-                }
+            rollback.player_speed = ((clamped - 1.0).abs() > 0.01).then_some(clamped);
+            if let Some(player) = main_player_mut() {
+                update_speed(player, rollback);
             }
             log_line(&format!("PLAYER_SPEED = {clamped:.2} (live was {live:.2})"));
             HookResponse::Ack
@@ -496,7 +585,9 @@ fn set_feature(id: FeatureId, value: FeatureValue, rollback: &mut RollbackManage
             rollback.set_toggle_state(ids::SENTRY_TORCH_REVEAL, enabled);
             if let Some(player) = main_player_mut() {
                 if enabled {
-                    player.chr_ins.apply_speffect(SENTRY_TORCH_SPEFFECT_ID, true);
+                    player
+                        .chr_ins
+                        .apply_speffect(SENTRY_TORCH_SPEFFECT_ID, true);
                     rollback.sentry_remove_pending = false;
                 } else {
                     player.chr_ins.remove_speffect(SENTRY_TORCH_SPEFFECT_ID);
@@ -577,6 +668,17 @@ fn mutate_player_data(f: impl FnOnce(&mut eldenring::cs::PlayerGameData)) -> Hoo
 }
 
 fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookResponse {
+    if (rollback.challenge.busy() || rollback.pending_warp.is_some())
+        && matches!(
+            cmd,
+            ActionCommand::WarpBlock(_)
+                | ActionCommand::WarpCoords { .. }
+                | ActionCommand::SetTime { .. }
+                | ActionCommand::AdvanceTimeHours(_)
+        )
+    {
+        return HookResponse::Error("传送中，请稍后再试".into());
+    }
     match cmd {
         ActionCommand::SetTime { hour, minute } => {
             if main_player_mut().is_none() {
@@ -680,38 +782,8 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
             player.chr_ins.remove_speffect(effect_id);
             HookResponse::Ack
         }
-        ActionCommand::ResetEventFlags {
-            flags,
-            reload_world,
-            warp_target,
-        } => {
-            if main_player_mut().is_none() {
-                return HookResponse::Error("请先进入游戏世界".into());
-            }
-            let Ok(mgr) = (unsafe { CSEventFlagMan::instance_mut() }) else {
-                return HookResponse::Error("状态系统未就绪".into());
-            };
-            for (flag_id, val) in &flags {
-                mgr.virtual_memory_flag.set_flag(*flag_id, *val);
-            }
-            log_line(&format!(
-                "ResetEventFlags count={} reload={reload_world} warp={warp_target:?}",
-                flags.len()
-            ));
-
-            let warped = warp_target.is_some_and(|t| patch::warp_to_block(t, true, rollback));
-            if !warped
-                && reload_world
-                && let Ok(event_man) = unsafe { CSEventManImp::instance_mut() }
-            {
-                log_line("ResetEventFlags: falling back to in-place bonfire_rest reload");
-                let mut params = TimeTransitionParams::bonfire_rest();
-                params.black_screen_time = 1.0;
-                params.fade_out_time = 0.4;
-                params.fade_in_time = 0.4;
-                event_man.world_area_time.fade_out_and_pass_time(params);
-            }
-            HookResponse::Ack
+        ActionCommand::ResetEventFlags { .. } | ActionCommand::BossChallenge { .. } => {
+            HookResponse::Error("请从新版 Boss 挑战页面操作".into())
         }
         ActionCommand::UnlockMap { .. } => {
             if main_player_mut().is_none() {
@@ -755,8 +827,11 @@ fn run_action(cmd: ActionCommand, rollback: &mut RollbackManager) -> HookRespons
                 .clamp(0, 999_999_999) as u32;
         }),
         ActionCommand::RollbackAll => {
-            rollback_all(rollback);
-            HookResponse::Ack
+            if rollback_all(rollback) {
+                HookResponse::Ack
+            } else {
+                HookResponse::Error("部分修改仍在还原，请等待游戏就绪后重试".into())
+            }
         }
     }
 }

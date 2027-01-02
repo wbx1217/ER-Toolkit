@@ -40,7 +40,6 @@ unsafe extern "system" {
     fn GetClientRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
     fn ClientToScreen(hwnd: isize, lp_point: *mut Point) -> i32;
     fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
-    fn InvalidateRect(hwnd: isize, lp_rect: *const Rect, b_erase: i32) -> i32;
     fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
     fn MonitorFromPoint(pt: u64, dw_flags: u32) -> isize;
     fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfo) -> i32;
@@ -59,7 +58,6 @@ unsafe extern "system" {
     fn IsWindowVisible(hwnd: isize) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
     fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
-    fn ShowWindowAsync(hwnd: isize, n_cmd_show: i32) -> i32;
     fn SetForegroundWindow(hwnd: isize) -> i32;
     fn ReleaseCapture() -> i32;
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
@@ -112,7 +110,6 @@ const WS_EX_LAYERED: isize = 0x0008_0000;
 const WS_EX_NOACTIVATE: isize = 0x0800_0000;
 const LWA_ALPHA: u32 = 0x0000_0002;
 const SW_HIDE: i32 = 0;
-const SW_SHOWNOACTIVATE: i32 = 4;
 const SW_RESTORE: i32 = 9;
 const WM_SYSCOMMAND: u32 = 0x0112;
 const SC_MOVE_CAPTION: usize = 0xF012;
@@ -124,6 +121,7 @@ const DWMWCP_ROUND: u32 = 2;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 pub const HUD_WINDOW_TITLE: &str = "ER-TargetHUD";
+pub const SAVE_HUD_WINDOW_TITLE: &str = "ER-Toolkit SaveHUD";
 const GAME_WINDOW_TITLE: &str = "ELDEN RING\u{2122}";
 
 static SAVED_NORMAL_STYLE: AtomicIsize = AtomicIsize::new(0);
@@ -166,11 +164,44 @@ fn find_thread_window_exact(target_title: &'static str) -> Option<isize> {
 }
 
 pub fn find_app_hwnd() -> Option<isize> {
-    find_thread_window_exact("ER-Toolkit")
+    find_thread_window_exact(crate::APP_TITLE).inspect(|&hwnd| apply_window_icon(hwnd))
+}
+
+fn apply_window_icon(hwnd: isize) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return;
+        }
+        // winresource assigns ID 1 to the primary icon. Windows owns LR_SHARED handles.
+        for (kind, width, height) in [
+            (ICON_BIG, SM_CXICON, SM_CYICON),
+            (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+        ] {
+            let icon = LoadImageW(
+                module,
+                std::ptr::without_provenance(1),
+                IMAGE_ICON,
+                GetSystemMetrics(width),
+                GetSystemMetrics(height),
+                LR_SHARED,
+            );
+            if !icon.is_null() {
+                SendMessageW(hwnd as _, WM_SETICON, kind as usize, icon as isize);
+            }
+        }
+    }
 }
 
 pub fn find_hud_hwnd() -> Option<isize> {
     find_thread_window_exact(HUD_WINDOW_TITLE)
+}
+
+pub fn find_save_hud_hwnd() -> Option<isize> {
+    find_thread_window_exact(SAVE_HUD_WINDOW_TITLE)
 }
 
 fn ensure_not_iconic(hwnd: isize) {
@@ -415,17 +446,17 @@ pub fn set_window_opacity(hwnd: isize, alpha: u8) {
     }
 }
 
-pub fn toggle_window_visibility(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
+pub fn round_save_hud(hwnd: isize) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
     unsafe {
-        if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
-            let _ = ShowWindowAsync(hwnd, SW_HIDE);
-        } else {
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-            let _ = SetForegroundWindow(hwnd);
-        }
+        let _ = DwmSetWindowAttribute(
+            hwnd as _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as _,
+            std::ptr::from_ref(&DWMWCP_ROUND).cast(),
+            std::mem::size_of_val(&DWMWCP_ROUND) as u32,
+        );
     }
 }
 
@@ -468,14 +499,6 @@ pub fn configure_hud_overlay(hwnd: isize, click_through: bool) {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
-        }
-    }
-}
-
-pub fn invalidate_window(hwnd: isize) {
-    if hwnd != 0 {
-        unsafe {
-            let _ = InvalidateRect(hwnd, std::ptr::null(), 0);
         }
     }
 }
@@ -531,12 +554,29 @@ fn client_rect_screen(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
-pub fn elden_ring_foreground_client_rect() -> Option<(i32, i32, i32, i32)> {
+pub fn elden_ring_foreground_client_rect_for_pid(pid: Option<u32>) -> Option<(i32, i32, i32, i32)> {
     let fg = unsafe { GetForegroundWindow() };
+    if fg == 0 {
+        return None;
+    }
+    if let Some(expected_pid) = pid.filter(|&p| p != 0) {
+        let mut fg_pid: u32 = 0;
+        unsafe {
+            let _ = GetWindowThreadProcessId(fg, &mut fg_pid);
+        }
+        if fg_pid != expected_pid {
+            return None;
+        }
+        return client_rect_screen(fg);
+    }
     if !is_elden_ring_hwnd(fg) {
         return None;
     }
     client_rect_screen(fg)
+}
+
+pub fn elden_ring_foreground_client_rect() -> Option<(i32, i32, i32, i32)> {
+    elden_ring_foreground_client_rect_for_pid(None)
 }
 
 pub fn elden_ring_any_client_rect() -> Option<(i32, i32, i32, i32)> {
@@ -584,14 +624,145 @@ pub fn move_resize_hud(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-pub fn set_hud_visible(hwnd: isize, visible: bool) {
+pub fn is_window_visible(hwnd: isize) -> bool {
+    hwnd != 0 && unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+}
+
+pub fn show_and_activate_window(hwnd: isize) {
     if hwnd == 0 {
         return;
     }
     unsafe {
-        let is_vis = IsWindowVisible(hwnd) != 0;
-        if is_vis != visible {
-            let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let _ = SetForegroundWindow(hwnd);
     }
+}
+
+pub fn hide_window(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+const SW_SHOWNORMAL: i32 = 1;
+const BIF_RETURNONLYFSDIRS: u32 = 0x0000_0001;
+const BIF_NEWDIALOGSTYLE: u32 = 0x0000_0040;
+const MAX_PATH_W: usize = 260;
+
+#[repr(C)]
+struct BrowseInfoW {
+    hwnd_owner: isize,
+    pidl_root: isize,
+    psz_display_name: *mut u16,
+    lpsz_title: *const u16,
+    ul_flags: u32,
+    lpfn: isize,
+    lparam: isize,
+    i_image: i32,
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *const std::ffi::c_void, co_init: u32) -> i32;
+    fn CoUninitialize();
+    fn CoTaskMemFree(pv: *mut std::ffi::c_void);
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: isize,
+        operation: *const u16,
+        file: *const u16,
+        parameters: *const u16,
+        directory: *const u16,
+        show_cmd: i32,
+    ) -> isize;
+    fn SHBrowseForFolderW(bi: *mut BrowseInfoW) -> *mut std::ffi::c_void;
+    fn SHGetPathFromIDListW(pidl: *const std::ffi::c_void, path: *mut u16) -> i32;
+}
+
+fn wide_os(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Open an existing directory in Windows Explorer.
+pub fn open_folder_in_explorer(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err(format!("目录不存在：{}", path.display()));
+    }
+    let op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let target = wide_os(path.as_os_str());
+    let code = unsafe {
+        ShellExecuteW(
+            0,
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if code <= 32 {
+        Err(format!("无法打开文件夹（系统错误码 {code}）"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Open a native Win32 folder picker dialog on a dedicated STA thread.
+pub fn pick_folder(hwnd_owner: isize, title: &str) -> Option<std::path::PathBuf> {
+    let title = title.to_string();
+    std::thread::Builder::new()
+        .name("er-folder-picker".into())
+        .spawn(move || {
+            let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) };
+            let should_uninit = hr >= 0;
+
+            let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut display_buf = vec![0u16; MAX_PATH_W];
+            let mut bi = BrowseInfoW {
+                hwnd_owner,
+                pidl_root: 0,
+                psz_display_name: display_buf.as_mut_ptr(),
+                lpsz_title: title_w.as_ptr(),
+                ul_flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+                lpfn: 0,
+                lparam: 0,
+                i_image: 0,
+            };
+
+            let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
+            let out = if !pidl.is_null() {
+                let mut path_buf = vec![0u16; 1024];
+                let ok = unsafe { SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr()) };
+                unsafe { CoTaskMemFree(pidl) };
+                if ok != 0 {
+                    let len = path_buf
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(path_buf.len());
+                    let s = String::from_utf16_lossy(&path_buf[..len]);
+                    (!s.trim().is_empty()).then(|| std::path::PathBuf::from(s))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            if should_uninit {
+                unsafe { CoUninitialize() };
+            }
+            out
+        })
+        .ok()?
+        .join()
+        .ok()
+        .flatten()
 }

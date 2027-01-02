@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use er_protocol::BlockWarpTarget;
 
-const BOSSES_TSV: &str = include_str!("../data/bosses.tsv");
+use crate::encounters::{DATA as BOSSES_TSV, Encounter, RematchGuard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BossRegion {
@@ -62,8 +62,14 @@ pub struct BossSpec {
     pub night_only: bool,
     pub keywords: String,
     pub defeat_flag: u32,
-    pub reset_flags: Vec<(u32, bool)>,
+    pub guard: Option<RematchGuard>,
+    pub practice_hint: Option<&'static str>,
     pub fog_gate_warp: BlockWarpTarget,
+}
+
+pub fn can_rematch(boss: u32, flags: &HashSet<u32>) -> bool {
+    flags.contains(&boss)
+        || crate::encounters::can_retry_dream(boss, |id| Some(flags.contains(&id)))
 }
 
 pub struct BossCatalog {
@@ -88,51 +94,26 @@ impl BossCatalog {
             if cols.len() < 11 {
                 continue;
             }
-            let (Ok(id), Ok(region_idx), Ok(defeat_flag), Ok(block_id), Ok(x), Ok(y), Ok(z), Ok(angle)) = (
-                cols[0].parse::<u32>(),
-                cols[2].parse::<usize>(),
-                cols[4].parse::<u32>(),
-                cols[6].parse::<u32>(),
-                cols[7].parse::<f32>(),
-                cols[8].parse::<f32>(),
-                cols[9].parse::<f32>(),
-                cols[10].parse::<f32>(),
-            ) else {
+            let (Ok(id), Ok(region_idx), Some(plan)) =
+                (cols[0].parse(), cols[2].parse(), Encounter::parse(&cols))
+            else {
                 continue;
             };
             let Some(region) = BossRegion::from_index(region_idx) else {
                 continue;
             };
-            let mut reset_flags = Vec::new();
-            for pair in cols[5].split('|') {
-                if let Some((fid_s, val_s)) = pair.split_once(':')
-                    && let Ok(fid) = fid_s.parse::<u32>()
-                {
-                    reset_flags.push((fid, val_s == "1"));
-                }
-            }
-            if reset_flags.is_empty() {
-                reset_flags.push((defeat_flag, false));
-            }
+            debug_assert_eq!(plan.dlc, region == BossRegion::ShadowRealm);
             let name = cols[1];
-            let night_only = region != BossRegion::ShadowRealm
-                && (name.contains("铃珠猎人")
-                    || name.contains("黑夜骑兵")
-                    || name.contains("死之鸟")
-                    || name.contains("死亡仪式鸟"));
             bosses.push(BossSpec {
                 id,
                 name: name.to_string(),
                 region,
-                night_only,
+                night_only: plan.night,
                 keywords: cols[3].to_string(),
-                defeat_flag,
-                reset_flags,
-                fog_gate_warp: BlockWarpTarget {
-                    block_id,
-                    pos: [x, y, z],
-                    angle,
-                },
+                defeat_flag: plan.boss,
+                guard: plan.guard,
+                practice_hint: plan.practice_hint,
+                fog_gate_warp: plan.target,
             });
         }
         Self { bosses }
@@ -144,6 +125,23 @@ impl BossCatalog {
 
     pub fn defeat_flags(&self) -> Vec<u32> {
         self.bosses.iter().map(|b| b.defeat_flag).collect()
+    }
+
+    pub fn status_flags(&self) -> Vec<u32> {
+        let mut ids = self.defeat_flags();
+        for id in crate::encounters::DREAM_HISTORY {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        for guard in self.bosses.iter().filter_map(|boss| boss.guard) {
+            for &(id, _) in guard.required {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
     }
 
     pub fn filter(
@@ -177,6 +175,38 @@ impl BossCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_dream_can_be_reentered_but_first_encounter_is_travel_only() {
+        let mut flags = HashSet::from([9111, 61111, 12030800]);
+        assert!(can_rematch(12030850, &flags));
+        assert!(!can_rematch(13000830, &flags));
+        for id in [9111, 61111, 12030800] {
+            flags.remove(&id);
+            assert!(!can_rematch(12030850, &flags));
+            flags.insert(id);
+        }
+        let poll = BossCatalog::new().status_flags();
+        assert!(flags.iter().all(|id| poll.contains(id)));
+    }
+
+    #[test]
+    fn status_poll_includes_read_only_checks_without_counting_extra_kills() {
+        let cat = BossCatalog::new();
+        let ids = cat.status_flags();
+        let mut set: HashSet<_> = ids.iter().copied().collect();
+        assert_eq!(set.len(), ids.len());
+        for b in cat.all() {
+            assert!(set.remove(&b.defeat_flag));
+        }
+        for g in cat.all().iter().filter_map(|b| b.guard) {
+            assert!(g.required.iter().all(|(id, _)| set.contains(id)));
+        }
+        assert!(
+            cat.filter(None, BossStatusFilter::Defeated, "", &set)
+                .is_empty()
+        );
+    }
 
     #[test]
     fn loads_full_catalog_and_filters() {

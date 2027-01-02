@@ -3,7 +3,8 @@ use er_protocol::{FeatureId, ids};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FeatureCategory {
     CombatCore,
-    CombatAdvanced,
+    DamageMult,
+    CombatAssist,
     AutoPickup,
     Stats,
     LightAndBuff,
@@ -12,9 +13,10 @@ pub enum FeatureCategory {
 }
 
 impl FeatureCategory {
-    pub const ALL: [FeatureCategory; 7] = [
+    pub const ALL: [FeatureCategory; 8] = [
         Self::CombatCore,
-        Self::CombatAdvanced,
+        Self::DamageMult,
+        Self::CombatAssist,
         Self::AutoPickup,
         Self::Stats,
         Self::LightAndBuff,
@@ -25,7 +27,8 @@ impl FeatureCategory {
     pub fn card_key(self) -> &'static str {
         match self {
             Self::CombatCore => "core",
-            Self::CombatAdvanced => "advanced",
+            Self::DamageMult => "damage",
+            Self::CombatAssist => "assist",
             Self::AutoPickup => "pickup",
             Self::Stats => "stats",
             Self::LightAndBuff => "light",
@@ -256,6 +259,16 @@ impl FeatureRegistry {
                 mini_label: Some("灵马无敌"),
             },
             FeatureSpec {
+                id: ids::NO_FALL_DAMAGE,
+                category: FeatureCategory::CombatCore,
+                title: "免疫坠落伤害",
+                keywords: "摔伤 摔死 坠落 掉落 跳崖 防摔 灵马 zhuiluo fall damage",
+                control: ControlKind::Toggle,
+                persistent: false,
+                hotkey_slot: None,
+                mini_label: Some("免疫坠落"),
+            },
+            FeatureSpec {
                 id: ids::IMMUNE_STATUS,
                 category: FeatureCategory::CombatCore,
                 title: "免疫异常状态",
@@ -285,10 +298,10 @@ impl FeatureRegistry {
                 hotkey_slot: Some(9),
                 mini_label: Some("一击必杀"),
             },
-            // Combat Advanced
+            // Combat Assist
             FeatureSpec {
                 id: ids::DISABLE_ENEMY_AI,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::CombatAssist,
                 title: "禁用敌人 AI",
                 keywords: "diren ai dongjie tingzhi 站桩 发呆 冻结 停止攻击",
                 control: ControlKind::Toggle,
@@ -298,7 +311,7 @@ impl FeatureRegistry {
             },
             FeatureSpec {
                 id: ids::PARRY_ASSIST,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::CombatAssist,
                 title: "弹反判定框",
                 keywords: "tanfan pandingkuang parry hitbox 弹反 盾反 判定框 线框 格挡 辅助",
                 control: ControlKind::Toggle,
@@ -308,7 +321,7 @@ impl FeatureRegistry {
             },
             FeatureSpec {
                 id: ids::FULL_FRAME_PARRY,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::CombatAssist,
                 title: "全帧弹反",
                 keywords: "quanzhen tanfan dunfan parry easy 弹反 盾反 全帧 卡反 宽松 格挡",
                 control: ControlKind::Toggle,
@@ -318,7 +331,7 @@ impl FeatureRegistry {
             },
             FeatureSpec {
                 id: ids::TARGET_HUD,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::CombatAssist,
                 title: "敌情面板",
                 keywords: "diqing hud souls vision 敌人 抗性 韧性 失衡 血条 弱点 异常 悬浮",
                 control: ControlKind::Toggle,
@@ -326,9 +339,10 @@ impl FeatureRegistry {
                 hotkey_slot: None,
                 mini_label: Some("敌情面板"),
             },
+            // Damage Multipliers
             FeatureSpec {
                 id: ids::OUTGOING_DAMAGE_MULT,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::DamageMult,
                 title: "伤害倍率",
                 keywords: "shanghai beilv gongji damage 增伤 倍率 输出",
                 control: ControlKind::Slider {
@@ -343,7 +357,7 @@ impl FeatureRegistry {
             },
             FeatureSpec {
                 id: ids::INCOMING_DAMAGE_MULT,
-                category: FeatureCategory::CombatAdvanced,
+                category: FeatureCategory::DamageMult,
                 title: "受伤倍率",
                 keywords: "shoushang beilv jianshang defense 减伤 承伤",
                 control: ControlKind::Slider {
@@ -425,7 +439,7 @@ impl FeatureRegistry {
             },
             FeatureSpec {
                 id: ids::INFINITE_GREAT_RUNE,
-                category: FeatureCategory::Stats,
+                category: FeatureCategory::LightAndBuff,
                 title: "大卢恩常驻",
                 keywords: "daluen rune arc great 大卢恩 弯弧 常驻 激活",
                 control: ControlKind::Toggle,
@@ -493,8 +507,8 @@ impl FeatureRegistry {
             FeatureSpec {
                 id: ids::PLAYER_SPEED,
                 category: FeatureCategory::World,
-                title: "移动速度",
-                keywords: "yisu sudu benpao 跑图 加速 变速",
+                title: "角色速度",
+                keywords: "juese wanjia yisu sudu jiasu 玩家加速 自身加速 动作速度 移动速度 跑图 加速 变速",
                 control: ControlKind::Slider {
                     min: 0.5,
                     max: 3.0,
@@ -649,7 +663,7 @@ mod tests {
         assert_eq!(hks[9].1.id, ids::ONE_HIT_KILL);
 
         let candidates = reg.all_mini_candidates();
-        assert_eq!(candidates.len(), 23);
+        assert_eq!(candidates.len(), 24);
         assert!(candidates.iter().all(|s| s.mini_label.is_some()));
 
         let minis = reg.resolve_mini_toggles(&FeatureRegistry::default_mini_ids());
@@ -668,11 +682,12 @@ mod tests {
         let reg = FeatureRegistry::new();
         assert!(reg.card_matches(FeatureCategory::CombatCore, "god", ""));
         assert!(reg.card_matches(FeatureCategory::CombatCore, "潜行", ""));
-        assert!(reg.card_matches(FeatureCategory::CombatAdvanced, "弹反", ""));
-        assert!(reg.card_matches(FeatureCategory::CombatAdvanced, "敌情", ""));
+        assert!(reg.card_matches(FeatureCategory::DamageMult, "伤害", ""));
+        assert!(reg.card_matches(FeatureCategory::CombatAssist, "弹反", ""));
+        assert!(reg.card_matches(FeatureCategory::CombatAssist, "敌情", ""));
         assert!(reg.card_matches(FeatureCategory::AutoPickup, "矿洞锻造石", ""));
         assert!(reg.card_matches(FeatureCategory::LightAndBuff, "light", ""));
-        assert!(reg.card_matches(FeatureCategory::Stats, "大卢恩", ""));
+        assert!(reg.card_matches(FeatureCategory::LightAndBuff, "大卢恩", ""));
         assert!(reg.card_matches(FeatureCategory::Stats, "scadu", ""));
         assert!(reg.card_matches(FeatureCategory::World, "time", ""));
         assert!(reg.card_matches(FeatureCategory::Travel, "战斗中", ""));

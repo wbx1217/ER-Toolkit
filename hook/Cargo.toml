@@ -8,7 +8,11 @@ edition = "2024"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+hud-study = []
+
 [dependencies]
+er-hud-link = { path = "../crates/er-hud-link" }
 er-protocol = { path = "../crates/er-protocol" }
 eldenring = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
 fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }

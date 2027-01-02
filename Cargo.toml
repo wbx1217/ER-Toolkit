@@ -2,13 +2,26 @@
 resolver = "3"
 members = [
     "crates/er-protocol",
+    "crates/er-hud-link",
     "crates/er-trainer-core",
     "app",
 ]
 default-members = ["app"]
+
+[profile.dev.package.libsqlite3-sys]
+debug = false
+
+[profile.dev.package.zstd-sys]
+debug = false
 
 [profile.release]
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package.blake3]
+opt-level = 3
+
+[profile.release.package.zstd-sys]
+opt-level = 3

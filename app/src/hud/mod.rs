@@ -1,7 +1,6 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use er_protocol::TargetSnapshot;
 use gpui_kit::prelude::FluentBuilder;
@@ -252,8 +251,12 @@ fn stack_height(count: usize, item_h: f32, gap: f32) -> f32 {
     }
 }
 
-pub fn compute_hud_window_size(snap: &TargetSnapshot, cfg: &HudConfig, drag_mode: bool) -> (f32, f32) {
-    let s = cfg.scale.clamp(75, 140) as f32 / 100.0;
+pub fn compute_hud_window_size(
+    snap: &TargetSnapshot,
+    cfg: &HudConfig,
+    drag_mode: bool,
+) -> (f32, f32) {
+    let s = cfg.render_scale();
     let l = cfg.layout;
     let ranked = rank_status_effects(snap, cfg.hide_blight_madness);
     let stat_count = stat_bar_count(snap, cfg);
@@ -299,12 +302,7 @@ pub fn compute_hud_window_size(snap: &TargetSnapshot, cfg: &HudConfig, drag_mode
 
     let mut h = BASE_PAD * 2.0 * s + body_h + if drag_mode { 2.0 } else { 0.0 };
     if drag_mode {
-        h += BASE_DRAG_HDR_H
-            + if body_h > 0.0 {
-                l.section_gap * s
-            } else {
-                0.0
-            };
+        h += BASE_DRAG_HDR_H + if body_h > 0.0 { l.section_gap * s } else { 0.0 };
     }
     // +2.0 accounts for drag border width (when active) plus safety rounding headroom.
     let w = body_w + BASE_PAD * 2.0 * s + if drag_mode { 2.0 } else { 0.0 } + 2.0;
@@ -342,6 +340,15 @@ fn compute_relative_pos(screen_pos: (i32, i32), anchor: (i32, i32, i32, i32)) ->
     let rx = ((screen_pos.0 - ax) as f32 / aw.max(1) as f32).clamp(0.0, 0.98);
     let ry = ((screen_pos.1 - ay) as f32 / ah.max(1) as f32).clamp(0.0, 0.98);
     (rx, ry)
+}
+
+fn wants_window(
+    enabled: bool,
+    preview: bool,
+    in_world: bool,
+    foreground: impl FnOnce() -> bool,
+) -> bool {
+    preview || (enabled && in_world && foreground())
 }
 
 struct HudRuntimeState {
@@ -427,22 +434,45 @@ impl HudController {
         cx: &mut App,
     ) {
         self.shared.update(cfg.clone(), drag_mode);
-        let want_window = cfg.enabled || drag_mode;
+        let in_world = client.is_ready();
+        let game_pid = client.game_pid();
+        let mut fg_rect = None;
+        let want_window = wants_window(cfg.enabled, drag_mode, in_world, || {
+            fg_rect = win32::elden_ring_foreground_client_rect_for_pid(game_pid);
+            fg_rect.is_some()
+        });
         self.wanted_open.store(want_window, Ordering::Release);
         if !want_window {
             self.close(cx);
             return;
         }
-        let already_open = self.handle.lock().is_ok_and(|g| g.is_some());
-        if already_open || self.opening.load(Ordering::Acquire) {
+        let existing = self.handle.lock().ok().and_then(|g| *g);
+        if let Some(handle) = existing {
+            if handle
+                .update(cx, |view, _, cx| view.poll_and_sync(fg_rect, cx))
+                .is_ok()
+            {
+                return;
+            }
+            self.close(cx);
+            self.wanted_open.store(true, Ordering::Release);
+        }
+        if self.opening.load(Ordering::Acquire) {
             return;
         }
 
+        let target = client.target_snapshot();
         let dpi = dpi.max(0.5);
-        let preview = sample_preview_target();
+        let preview = target
+            .filter(|t| !drag_mode && t.max_hp > 0)
+            .unwrap_or_else(sample_preview_target);
         let (log_w, log_h) = compute_hud_window_size(&preview, cfg, drag_mode);
         let win_px = ((log_w * dpi).round() as i32, (log_h * dpi).round() as i32);
-        let anchor = anchor_rect_for_drag();
+        let anchor = if drag_mode {
+            anchor_rect_for_drag()
+        } else {
+            fg_rect.unwrap_or_else(anchor_rect_for_drag)
+        };
         let (ox, oy) = compute_hud_screen_origin(anchor, win_px, cfg.pos_rel, dpi);
         let bounds = Bounds {
             origin: point(px(ox as f32 / dpi), px(oy as f32 / dpi)),
@@ -462,7 +492,8 @@ impl HudController {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             focus: false,
-            show: drag_mode,
+            // GPUI presents on the first draw; window opens for drag preview or in-world foreground HUD.
+            show: true,
             kind: WindowKind::PopUp,
             is_movable: true,
             is_resizable: false,
@@ -473,11 +504,28 @@ impl HudController {
 
         let task = cx.open_window(options, move |window, cx| {
             window.set_window_title(win32::HUD_WINDOW_TITLE);
-            if let Some(h) = win32::find_hud_hwnd() {
+            let native = raw_window_handle::HasWindowHandle::window_handle(window)
+                .ok()
+                .and_then(|h| match h.as_raw() {
+                    raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                    _ => None,
+                })
+                .or_else(win32::find_hud_hwnd);
+            let configured_click_through = native.is_some().then_some(!drag_mode);
+            if let Some(h) = native {
                 hwnd_ref.store(h, Ordering::Release);
                 win32::configure_hud_overlay(h, !drag_mode);
             }
-            cx.new(|cx| TargetHudView::new(shared, client_clone, hwnd_ref, on_lock, window, cx))
+            cx.new(|_| {
+                TargetHudView::new(
+                    shared,
+                    client_clone,
+                    hwnd_ref,
+                    on_lock,
+                    window,
+                    configured_click_through,
+                )
+            })
         });
 
         cx.spawn(async move |cx| {
@@ -485,6 +533,9 @@ impl HudController {
             opening_ref.store(false, Ordering::Release);
             if let Ok(handle) = res {
                 if wanted_ref.load(Ordering::Acquire) {
+                    cx.update(|cx| {
+                        let _ = handle.update(cx, |view, _, cx| view.poll_and_sync(None, cx));
+                    });
                     if let Ok(mut g) = handle_slot.lock() {
                         *g = Some(handle);
                     }
@@ -526,6 +577,7 @@ pub struct TargetHudView {
     last_target_ver: u64,
     last_cfg_ver: u64,
     last_geom: Option<(i32, i32, i32, i32)>,
+    geom_seq: Arc<AtomicU64>,
     last_click_through: Option<bool>,
 }
 
@@ -536,29 +588,13 @@ impl TargetHudView {
         hwnd: Arc<AtomicIsize>,
         on_lock: OnLockFn,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        last_click_through: Option<bool>,
     ) -> Self {
         let (cfg, drag_mode) = shared.read();
         let last_target_ver = client.target_version();
         let last_cfg_ver = shared.version();
         let target = client.target_snapshot();
         let scale_factor = window.scale_factor().max(0.5);
-
-        cx.spawn(async move |this, cx| {
-            let mut next_delay = Duration::from_millis(50);
-            loop {
-                cx.background_executor().timer(next_delay).await;
-                let res = this.update(cx, |view, cx| {
-                    view.poll_and_sync(cx);
-                    view.next_poll_interval()
-                });
-                match res {
-                    Ok(delay) => next_delay = delay,
-                    Err(_) => break,
-                }
-            }
-        })
-        .detach();
 
         Self {
             shared,
@@ -567,25 +603,14 @@ impl TargetHudView {
             on_lock,
             cfg,
             drag_mode,
+            visible: drag_mode || target.as_ref().is_some_and(|t| t.max_hp > 0),
             target,
-            visible: drag_mode,
             scale_factor,
             last_target_ver,
             last_cfg_ver,
             last_geom: None,
-            last_click_through: None,
-        }
-    }
-
-    fn next_poll_interval(&self) -> Duration {
-        if self.drag_mode || self.target.is_some() {
-            match HudConfig::normalize_poll_hz(self.cfg.poll_hz) {
-                15 => Duration::from_millis(67),
-                30 => Duration::from_millis(33),
-                _ => Duration::from_millis(50),
-            }
-        } else {
-            Duration::from_millis(200)
+            geom_seq: Arc::new(AtomicU64::new(0)),
+            last_click_through,
         }
     }
 
@@ -602,7 +627,33 @@ impl TargetHudView {
         }
     }
 
-    fn poll_and_sync(&mut self, cx: &mut Context<Self>) {
+    fn schedule_move_resize(
+        &mut self,
+        hwnd: isize,
+        geom: (i32, i32, i32, i32),
+        cx: &mut Context<Self>,
+    ) {
+        self.last_geom = Some(geom);
+        let seq = self.geom_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let hwnd_ref = Arc::clone(&self.hwnd);
+        let geom_seq = Arc::clone(&self.geom_seq);
+        // Defer SetWindowPos outside App borrows so WM_SIZE -> bounds_changed updates viewport_size.
+        cx.foreground_executor()
+            .spawn(async move {
+                if geom_seq.load(Ordering::Acquire) == seq
+                    && hwnd_ref.load(Ordering::Acquire) == hwnd
+                {
+                    win32::move_resize_hud(hwnd, geom.0, geom.1, geom.2, geom.3);
+                }
+            })
+            .detach();
+    }
+
+    fn poll_and_sync(
+        &mut self,
+        fg_rect: Option<(i32, i32, i32, i32)>,
+        cx: &mut Context<Self>,
+    ) {
         let mut changed = false;
 
         let cfg_ver = self.shared.version();
@@ -634,59 +685,52 @@ impl TargetHudView {
         }
 
         let (should_show, anchor_opt, render_snap) = if self.drag_mode {
-            (true, Some(anchor_rect_for_drag()), Some(sample_preview_target()))
+            (
+                true,
+                Some(anchor_rect_for_drag()),
+                Some(sample_preview_target()),
+            )
         } else if let Some(snap) = self.target.as_ref().filter(|t| t.max_hp > 0) {
-            let rect = win32::elden_ring_foreground_client_rect();
+            let rect = fg_rect
+                .or_else(|| win32::elden_ring_foreground_client_rect_for_pid(self.client.game_pid()));
             (rect.is_some(), rect, Some(snap.clone()))
         } else {
             (false, None, None)
         };
 
-        let became_visible = should_show && !self.visible;
         if should_show != self.visible {
             self.visible = should_show;
             changed = true;
         }
 
-        if hwnd != 0 {
-            if let (true, Some(anchor), Some(snap)) = (should_show, anchor_opt, render_snap) {
-                let dpi = self.scale_factor.max(0.5);
-                let (log_w, log_h) = compute_hud_window_size(&snap, &self.cfg, self.drag_mode);
-                let win_px = ((log_w * dpi).round() as i32, (log_h * dpi).round() as i32);
-                if self.drag_mode {
-                    match self.last_geom {
-                        None => {
-                            let (x, y) =
-                                compute_hud_screen_origin(anchor, win_px, self.cfg.pos_rel, dpi);
-                            let geom = (x, y, win_px.0, win_px.1);
-                            win32::move_resize_hud(hwnd, geom.0, geom.1, geom.2, geom.3);
-                            self.last_geom = Some(geom);
-                        }
-                        Some((prev_x, prev_y, prev_w, prev_h))
-                            if (prev_w, prev_h) != win_px =>
-                        {
-                            let (cur_x, cur_y) =
-                                win32::get_window_screen_pos(hwnd).unwrap_or((prev_x, prev_y));
-                            let geom = (cur_x, cur_y, win_px.0, win_px.1);
-                            win32::move_resize_hud(hwnd, geom.0, geom.1, geom.2, geom.3);
-                            self.last_geom = Some(geom);
-                        }
-                        Some(_) => {}
+        if hwnd != 0
+            && let (true, Some(anchor), Some(snap)) = (should_show, anchor_opt, render_snap)
+        {
+            let dpi = self.scale_factor.max(0.5);
+            let (log_w, log_h) = compute_hud_window_size(&snap, &self.cfg, self.drag_mode);
+            let win_px = ((log_w * dpi).round() as i32, (log_h * dpi).round() as i32);
+            if self.drag_mode {
+                match self.last_geom {
+                    None => {
+                        let (x, y) =
+                            compute_hud_screen_origin(anchor, win_px, self.cfg.pos_rel, dpi);
+                        let geom = (x, y, win_px.0, win_px.1);
+                        self.schedule_move_resize(hwnd, geom, cx);
                     }
-                } else {
-                    let (x, y) = compute_hud_screen_origin(anchor, win_px, self.cfg.pos_rel, dpi);
-                    let geom = (x, y, win_px.0, win_px.1);
-                    if self.last_geom != Some(geom) {
-                        win32::move_resize_hud(hwnd, geom.0, geom.1, geom.2, geom.3);
-                        self.last_geom = Some(geom);
+                    Some((prev_x, prev_y, prev_w, prev_h)) if (prev_w, prev_h) != win_px => {
+                        let (cur_x, cur_y) =
+                            win32::get_window_screen_pos(hwnd).unwrap_or((prev_x, prev_y));
+                        let geom = (cur_x, cur_y, win_px.0, win_px.1);
+                        self.schedule_move_resize(hwnd, geom, cx);
                     }
-                }
-                win32::set_hud_visible(hwnd, true);
-                if became_visible {
-                    win32::invalidate_window(hwnd);
+                    Some(_) => {}
                 }
             } else {
-                win32::set_hud_visible(hwnd, false);
+                let (x, y) = compute_hud_screen_origin(anchor, win_px, self.cfg.pos_rel, dpi);
+                let geom = (x, y, win_px.0, win_px.1);
+                if self.last_geom != Some(geom) {
+                    self.schedule_move_resize(hwnd, geom, cx);
+                }
             }
         }
 
@@ -988,14 +1032,18 @@ impl Render for TargetHudView {
         self.scale_factor = window.scale_factor().max(0.5);
         let snap = if self.drag_mode {
             sample_preview_target()
-        } else if let Some(t) = self.target.as_ref().filter(|t| self.visible && t.max_hp > 0) {
+        } else if let Some(t) = self
+            .target
+            .as_ref()
+            .filter(|t| self.visible && t.max_hp > 0)
+        {
             t.clone()
         } else {
             return div().size_full().bg(rgba(0x00000000)).into_any_element();
         };
 
         let l = self.cfg.layout;
-        let s = self.cfg.scale.clamp(75, 140) as f32 / 100.0;
+        let s = self.cfg.render_scale();
         let opacity = self.cfg.opacity.clamp(40, 100) as f32 / 100.0;
         let ranked = rank_status_effects(&snap, self.cfg.hide_blight_madness);
 
@@ -1059,7 +1107,8 @@ impl Render for TargetHudView {
                             .on_click(move |_, _, cx| {
                                 let rel = win32::get_window_screen_pos(hwnd)
                                     .map(|p| compute_relative_pos(p, anchor_rect_for_drag()));
-                                on_lock(rel, cx);
+                                let on_lock = Rc::clone(&on_lock);
+                                cx.defer(move |cx| on_lock(rel, cx));
                             })
                             .child("锁定"),
                     ),
@@ -1240,6 +1289,35 @@ mod tests {
         assert_eq!(format_mult(0.2), "0.2");
         assert_eq!(format_mult(0.0), "0.0");
         assert_eq!(format_mult(f32::NAN), "1.0");
+    }
+
+    #[test]
+    fn window_opens_for_preview_or_in_world_foreground_only() {
+        assert!(!super::wants_window(false, false, true, || panic!(
+            "disabled foreground query"
+        )));
+        assert!(!super::wants_window(true, false, false, || panic!(
+            "idle foreground query"
+        )));
+        assert!(super::wants_window(false, true, false, || false));
+        assert!(!super::wants_window(true, false, true, || false));
+        assert!(super::wants_window(true, false, true, || true));
+    }
+
+    #[test]
+    fn hud_window_height_tracks_active_status_buildup_bars() {
+        let cfg = HudConfig::default();
+        let mut snap = sample_preview_target();
+        snap.status_cur = snap.status_max;
+        let h0 = compute_hud_window_size(&snap, &cfg, false).1;
+        snap.status_cur[4] = snap.status_max[4] - 50;
+        let h1 = compute_hud_window_size(&snap, &cfg, false).1;
+        snap.status_cur[2] = snap.status_max[2] - 80;
+        let h2 = compute_hud_window_size(&snap, &cfg, false).1;
+        snap.status_cur = snap.status_max;
+        let h_clear = compute_hud_window_size(&snap, &cfg, false).1;
+        assert!(h0 < h1 && h1 < h2);
+        assert_eq!(h0, h_clear);
     }
 
     #[test]

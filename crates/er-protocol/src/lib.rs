@@ -7,13 +7,28 @@ use serde::{Deserialize, Serialize};
 pub const PIPE_NAME: &str = r"\\.\pipe\er_toolkit_hook_v1";
 pub const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
 
+pub fn hash_session(save_slot: i32, char_name: &[u16; 17]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in save_slot.to_le_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &unit in char_name {
+        for b in unit.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        if unit == 0 {
+            break;
+        }
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
 const ILLEGAL_ITEM_IDS: &[u32] = &[
     0x101DD050, // Deathbed Smalls (cut)
-    0x101DD051,
-    0x101DC880, // Brave's cut armor set
-    0x101DC881,
-    0x101DC882,
-    0x101DC883,
+    0x101DD051, 0x101DC880, // Brave's cut armor set
+    0x101DC881, 0x101DC882, 0x101DC883,
 ];
 
 /// Single source of truth for ItemGib safety validation across core and hook.
@@ -61,6 +76,7 @@ pub mod ids {
     pub const FULL_FRAME_PARRY: FeatureId = FeatureId(15);
     pub const STEALTH_MODE: FeatureId = FeatureId(16);
     pub const TARGET_HUD: FeatureId = FeatureId(17);
+    pub const NO_FALL_DAMAGE: FeatureId = FeatureId(18);
 
     // World & movement
     pub const FREEZE_TIME: FeatureId = FeatureId(20);
@@ -80,6 +96,8 @@ pub mod ids {
     /// Independent passive anti-invisibility effect (Sentry's Torch, SpEffect 416).
     pub const SENTRY_TORCH_REVEAL: FeatureId = FeatureId(32);
     pub const INFINITE_GREAT_RUNE: FeatureId = FeatureId(33);
+
+    pub const PARRY_DISPLAY: FeatureId = FeatureId(34);
 
     // Character stats & DLC blessings (persistent)
     pub const RUNES: FeatureId = FeatureId(40);
@@ -112,6 +130,18 @@ pub mod ids {
                 | SPIRIT_ASH_BLESSING
         )
     }
+}
+
+pub mod parry_display {
+    pub const ENEMY: u8 = 1;
+    pub const PLAYER: u8 = 2;
+    pub const BLOCKED: u8 = 4;
+    pub const WINDOW: u8 = 8;
+    pub const UNKNOWN: u8 = 16;
+    pub const TRACE: u8 = 32;
+    pub const INTERCEPT: u8 = 64;
+    pub const PRACTICE: u8 = ENEMY | PLAYER | INTERCEPT;
+    pub const ANALYSIS: u8 = PRACTICE | BLOCKED | WINDOW | UNKNOWN | TRACE;
 }
 
 pub mod pickup_mask {
@@ -176,6 +206,10 @@ pub enum ActionCommand {
     },
     AddRunes(i64),
     RollbackAll,
+    BossChallenge {
+        boss: u32,
+        rematch: bool,
+    },
 }
 
 impl ActionCommand {
@@ -184,6 +218,7 @@ impl ActionCommand {
             self,
             ActionCommand::ItemGib { .. }
                 | ActionCommand::ResetEventFlags { .. }
+                | ActionCommand::BossChallenge { rematch: true, .. }
                 | ActionCommand::AddRunes(_)
                 | ActionCommand::UnlockMap { .. }
                 | ActionCommand::UnlockGrace {
@@ -204,6 +239,10 @@ fn default_one() -> f32 {
 
 fn default_two() -> f32 {
     2.0
+}
+
+fn default_parry_display() -> u8 {
+    parry_display::PRACTICE
 }
 
 fn default_pickup_mask() -> u8 {
@@ -248,6 +287,9 @@ pub struct TelemetrySnapshot {
     pub auto_pickup_mask: u8,
     #[serde(default)]
     pub session_id: u64,
+    // Append after session_id to preserve its positional Postcard encoding.
+    #[serde(default = "default_parry_display")]
+    pub parry_display: u8,
 }
 
 impl Default for TelemetrySnapshot {
@@ -268,6 +310,7 @@ impl Default for TelemetrySnapshot {
             damage_in_mult: 1.0,
             auto_pickup_range: 2.0,
             auto_pickup_mask: pickup_mask::DEFAULT,
+            parry_display: parry_display::PRACTICE,
             session_id: 0,
         }
     }
@@ -315,8 +358,27 @@ pub enum HookRequest {
     QueryEventFlags(Vec<u32>),
     DumpBonfires,
     FetchLocalizedNames(Vec<u32>),
-    SetFeature { id: FeatureId, value: FeatureValue },
+    SetFeature {
+        id: FeatureId,
+        value: FeatureValue,
+    },
     RunAction(ActionCommand),
+    // Appended to keep the existing discriminants stable. Never downgrade a bound write.
+    SessionFeature {
+        session_id: u64,
+        id: FeatureId,
+        value: FeatureValue,
+    },
+    SessionAction {
+        session_id: u64,
+        cmd: ActionCommand,
+        night: bool,
+    },
+    BossProgress,
+    BossFlags {
+        session_id: u64,
+        flags: Vec<u32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -330,6 +392,7 @@ pub enum HookResponse {
     LocalizedNames(Vec<(u32, String)>),
     Ack,
     Error(String),
+    BossPending,
 }
 
 #[derive(Debug)]
@@ -362,7 +425,8 @@ pub fn encode_frame<T: Serialize>(value: &T) -> Result<Vec<u8>, FrameError> {
     if payload.len() > MAX_FRAME_LEN {
         return Err(FrameError::PayloadTooLarge(payload.len()));
     }
-    let len = u32::try_from(payload.len()).map_err(|_| FrameError::PayloadTooLarge(payload.len()))?;
+    let len =
+        u32::try_from(payload.len()).map_err(|_| FrameError::PayloadTooLarge(payload.len()))?;
     let mut frame = Vec::with_capacity(4 + payload.len());
     frame.extend_from_slice(&len.to_le_bytes());
     frame.extend_from_slice(&payload);
@@ -420,6 +484,16 @@ mod tests {
             HookRequest::GetCapabilities,
             HookRequest::GetTelemetry,
             HookRequest::GetTargetSnapshot,
+            HookRequest::SessionFeature {
+                session_id: 4,
+                id: ids::GOD_MODE,
+                value: FeatureValue::Bool(true),
+            },
+            HookRequest::SessionAction {
+                session_id: 42,
+                cmd: ActionCommand::AddRunes(1),
+                night: false,
+            },
             HookRequest::SetFeature {
                 id: ids::GOD_MODE,
                 value: FeatureValue::Bool(true),
@@ -488,6 +562,7 @@ mod tests {
             player_speed: 1.5,
             auto_pickup_range: 3.0,
             auto_pickup_mask: pickup_mask::MATERIALS | pickup_mask::ENEMY_DROPS,
+            parry_display: parry_display::ANALYSIS,
             session_id: 0x1234_5678,
             ..Default::default()
         };
@@ -528,34 +603,44 @@ mod tests {
 
     #[test]
     fn persistent_classification() {
-        assert!(ActionCommand::ItemGib {
-            item_id: 1,
-            count: 1,
-            upgrade: 0,
-            ash_of_war: None,
-            infusion: 0
-        }
-        .is_persistent());
-        assert!(ActionCommand::UnlockGrace {
-            grace_id: 100,
-            permanent: true
-        }
-        .is_persistent());
-        assert!(!ActionCommand::UnlockGrace {
-            grace_id: 100,
-            permanent: false
-        }
-        .is_persistent());
-        assert!(ActionCommand::ApplySpEffect {
-            effect_id: 1,
-            permanent: true
-        }
-        .is_persistent());
-        assert!(!ActionCommand::ApplySpEffect {
-            effect_id: 1,
-            permanent: false
-        }
-        .is_persistent());
+        assert!(
+            ActionCommand::ItemGib {
+                item_id: 1,
+                count: 1,
+                upgrade: 0,
+                ash_of_war: None,
+                infusion: 0
+            }
+            .is_persistent()
+        );
+        assert!(
+            ActionCommand::UnlockGrace {
+                grace_id: 100,
+                permanent: true
+            }
+            .is_persistent()
+        );
+        assert!(
+            !ActionCommand::UnlockGrace {
+                grace_id: 100,
+                permanent: false
+            }
+            .is_persistent()
+        );
+        assert!(
+            ActionCommand::ApplySpEffect {
+                effect_id: 1,
+                permanent: true
+            }
+            .is_persistent()
+        );
+        assert!(
+            !ActionCommand::ApplySpEffect {
+                effect_id: 1,
+                permanent: false
+            }
+            .is_persistent()
+        );
         assert!(ActionCommand::AddRunes(100_000).is_persistent());
         assert!(!ActionCommand::RollbackAll.is_persistent());
     }

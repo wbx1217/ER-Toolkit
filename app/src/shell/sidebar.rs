@@ -1,4 +1,4 @@
-use er_protocol::ActionCommand;
+use crate::shell::type_scale;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::theme::ThemeMode;
@@ -6,7 +6,7 @@ use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::ui::{Palette, action_btn, count_active_mods, icon};
+use super::ui::{Palette, count_active_mods, icon, simple_tooltip, topbar_btn, topbar_icon_btn};
 use super::{AppShell, ModuleId};
 
 impl AppShell {
@@ -23,20 +23,31 @@ impl AppShell {
             .id(id)
             .flex()
             .items_center()
-            .rounded_md()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if active {
+                p.border
+            } else {
+                rgba(0x00000000).into()
+            })
             .bg(if active {
                 p.sidebar_accent
             } else {
                 rgba(0x00000000).into()
             })
             .text_color(if active { p.text } else { p.text_secondary })
-            .hover(|s| s.bg(p.sidebar_accent).text_color(p.text))
-            .active(|s| s.bg(p.surface_active))
+            .hover(|s| s.text_color(p.text))
+            .active(|s| s.bg(if active {
+                p.sidebar_accent.blend(rgba(0x0000000d).into())
+            } else {
+                rgba(0x00000010).into()
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_module = module;
-                this.ensure_module_cache(module);
-                this.client
-                    .set_boss_tab_active(module == ModuleId::BossRespawn && !this.mini_mode);
+                if this.show_settings_modal {
+                    this.close_settings(cx);
+                    this.settings_return_to_gear = false;
+                }
+                this.navigate(module);
                 cx.notify();
             }));
 
@@ -44,27 +55,23 @@ impl AppShell {
             el = el.justify_center().size(px(34.0)).child(icon(
                 module.icon(),
                 15.0,
-                if active { p.accent } else { p.muted },
+                if active { p.accent_ink } else { p.muted },
             ));
         } else {
             el = el
-                .gap(px(8.0))
+                .h(px(36.0))
+                .gap(px(9.0))
                 .px(px(10.0))
-                .py(px(6.0))
                 .child(icon(
                     module.icon(),
-                    14.0,
-                    if active { p.accent } else { p.muted },
+                    15.0,
+                    if active { p.accent_ink } else { p.muted },
                 ))
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(type_scale::BODY))
                         .whitespace_nowrap()
-                        .font_weight(if active {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
+                        .font_weight(FontWeight::NORMAL)
                         .child(module.title()),
                 );
         }
@@ -93,17 +100,6 @@ impl AppShell {
             .flex_col()
             .gap(px(2.0))
             .when(compact_sidebar, |d| d.items_center());
-        if !compact_sidebar {
-            primary_nav = primary_nav.child(
-                div()
-                    .px(px(10.0))
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.muted)
-                    .child("常用"),
-            );
-        }
         primary_nav = primary_nav.child(self.nav_item(
             "nav-trainer",
             ModuleId::Trainer,
@@ -111,6 +107,7 @@ impl AppShell {
             p,
             cx,
         ));
+
         if !self.hidden_modules.contains(&ModuleId::ItemSpawner) {
             primary_nav = primary_nav.child(self.nav_item(
                 "nav-items",
@@ -129,59 +126,14 @@ impl AppShell {
                 cx,
             ));
         }
-
-        let has_ext = !self.hidden_modules.contains(&ModuleId::SaveVault)
-            || !self.hidden_modules.contains(&ModuleId::ModManager)
-            || !self.hidden_modules.contains(&ModuleId::Compendium);
-
-        let mut ext_nav = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .when(compact_sidebar, |d| {
-                d.items_center().pt_1().border_t_1().border_color(p.border)
-            });
-        if has_ext {
-            if !compact_sidebar {
-                ext_nav = ext_nav.child(
-                    div()
-                        .px(px(10.0))
-                        .pt_2()
-                        .pb_1()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.muted)
-                        .child("工具"),
-                );
-            }
-            if !self.hidden_modules.contains(&ModuleId::SaveVault) {
-                ext_nav = ext_nav.child(self.nav_item(
-                    "nav-saves",
-                    ModuleId::SaveVault,
-                    compact_sidebar,
-                    p,
-                    cx,
-                ));
-            }
-            if !self.hidden_modules.contains(&ModuleId::ModManager) {
-                ext_nav = ext_nav.child(self.nav_item(
-                    "nav-mods",
-                    ModuleId::ModManager,
-                    compact_sidebar,
-                    p,
-                    cx,
-                ));
-            }
-            if !self.hidden_modules.contains(&ModuleId::Compendium) {
-                ext_nav = ext_nav.child(self.nav_item(
-                    "nav-comp",
-                    ModuleId::Compendium,
-                    compact_sidebar,
-                    p,
-                    cx,
-                ));
-            }
-        }
+        // SaveVault is a non-hideable foundational module in the primary group.
+        primary_nav = primary_nav.child(self.nav_item(
+            "nav-saves",
+            ModuleId::SaveVault,
+            compact_sidebar,
+            p,
+            cx,
+        ));
 
         if compact_sidebar {
             return div()
@@ -196,21 +148,7 @@ impl AppShell {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .size(px(26.0))
-                        .mb_1()
-                        .rounded_md()
-                        .bg(p.accent_soft)
-                        .border_1()
-                        .border_color(p.border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(IconName::Flame, 14.0, p.accent)),
-                )
                 .child(primary_nav)
-                .child(ext_nav)
                 .child(div().flex_1())
                 .child({
                     let mut btn = div()
@@ -229,8 +167,19 @@ impl AppShell {
                     } else {
                         btn = btn
                             .bg(p.accent)
+                            .border_1()
+                            .border_color(rgba(0x00000000))
+                            .track_focus(&self.start_game_focus)
+                            .focus(|s| s.border_color(p.primary_fg))
                             .hover(|s| s.bg(p.accent_hover))
                             .on_click(cx.listener(|this, _, _, cx| this.start_game(cx)))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "enter" || event.keystroke.key == "space"
+                                {
+                                    cx.stop_propagation();
+                                    this.start_game(cx);
+                                }
+                            }))
                             .child(icon(IconName::Play, 13.0, p.primary_fg));
                     }
                     btn
@@ -243,21 +192,23 @@ impl AppShell {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .border_1()
+                        .border_color(rgba(0x00000000))
+                        .track_focus(&self.launch_switcher_focus)
+                        .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
                         .hover(|s| s.bg(p.sidebar_accent))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_launch_modal(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_launch_modal(cx);
+                            this.modal_return_focus = Some(this.launch_switcher_focus.clone());
+                        }))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                                cx.stop_propagation();
+                                this.open_launch_modal(cx);
+                                this.modal_return_focus = Some(this.launch_switcher_focus.clone());
+                            }
+                        }))
                         .child(icon(IconName::ArrowLeftRight, 15.0, p.text_secondary)),
-                )
-                .child(
-                    div()
-                        .id("footer-settings-compact")
-                        .size(px(34.0))
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(p.sidebar_accent))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_settings_modal(cx)))
-                        .child(icon(IconName::Settings2, 15.0, p.text_secondary)),
                 );
         }
 
@@ -272,81 +223,18 @@ impl AppShell {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(6.0))
-                    .py_1()
-                    .mb_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .size(px(20.0))
-                                    .rounded_md()
-                                    .bg(p.accent_soft)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(IconName::Flame, 12.0, p.accent)),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .whitespace_nowrap()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("ER-Toolkit"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-theme-btn")
-                            .size(px(22.0))
-                            .rounded_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(p.sidebar_accent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let next = if this.theme_mode == ThemeMode::Dark {
-                                    ThemeMode::Light
-                                } else {
-                                    ThemeMode::Dark
-                                };
-                                this.set_theme_mode(next, cx);
-                            }))
-                            .child(icon(
-                                if self.theme_mode == ThemeMode::Dark {
-                                    IconName::Sun
-                                } else {
-                                    IconName::Moon
-                                },
-                                13.0,
-                                p.text_secondary,
-                            )),
-                    ),
-            )
             .child(primary_nav)
-            .child(ext_nav)
             .child(div().flex_1())
             .child(
                 div()
-                    .p(px(8.0))
-                    .rounded_lg()
+                    .p(px(10.0))
+                    .rounded(px(8.0))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .id("sidebar-launch-switcher")
@@ -357,9 +245,25 @@ impl AppShell {
                             .px(px(5.0))
                             .py(px(4.0))
                             .rounded_md()
+                            .border_1()
+                            .border_color(rgba(0x00000000))
+                            .track_focus(&self.launch_switcher_focus)
+                            .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
                             .hover(|s| s.bg(p.surface_hover))
                             .active(|s| s.bg(p.surface_active))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_launch_modal(cx)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_launch_modal(cx);
+                                this.modal_return_focus = Some(this.launch_switcher_focus.clone());
+                            }))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "enter" || event.keystroke.key == "space"
+                                {
+                                    cx.stop_propagation();
+                                    this.open_launch_modal(cx);
+                                    this.modal_return_focus =
+                                        Some(this.launch_switcher_focus.clone());
+                                }
+                            }))
                             .child(
                                 div()
                                     .flex()
@@ -370,17 +274,12 @@ impl AppShell {
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
+                                            .child(div().size(px(6.0)).rounded_full().bg(dot_color))
                                             .child(
                                                 div()
-                                                    .size(px(6.0))
-                                                    .rounded_full()
-                                                    .bg(dot_color),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
+                                                    .text_size(px(type_scale::CONTROL))
                                                     .whitespace_nowrap()
-                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .font_weight(FontWeight::NORMAL)
                                                     .text_color(p.text)
                                                     .child(self.launch_mode.short_label()),
                                             ),
@@ -388,13 +287,13 @@ impl AppShell {
                                     .child(
                                         div()
                                             .pl(px(12.0))
-                                            .text_xs()
+                                            .text_size(px(type_scale::CONTROL))
                                             .whitespace_nowrap()
                                             .text_color(p.muted)
                                             .child(status_text),
                                     ),
                             )
-                            .child(icon(IconName::ArrowLeftRight, 12.0, p.muted)),
+                            .child(icon(IconName::ArrowLeftRight, 13.0, p.muted)),
                     )
                     .child({
                         let mut btn = div()
@@ -403,11 +302,11 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .gap(px(6.0))
-                            .h(px(28.0))
-                            .rounded_md()
-                            .text_xs()
+                            .h(px(30.0))
+                            .rounded(px(6.0))
+                            .text_size(px(type_scale::CONTROL))
                             .whitespace_nowrap()
-                            .font_weight(FontWeight::MEDIUM);
+                            .font_weight(FontWeight::NORMAL);
 
                         if connected {
                             btn = btn
@@ -426,198 +325,398 @@ impl AppShell {
                             btn = btn
                                 .bg(p.accent)
                                 .text_color(p.primary_fg)
+                                .border_1()
+                                .border_color(rgba(0x00000000))
+                                .track_focus(&self.start_game_focus)
+                                .focus(|s| s.border_color(p.primary_fg))
                                 .hover(|s| s.bg(p.accent_hover))
                                 .active(|s| s.bg(p.accent_active))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_game(cx);
                                 }))
-                                .child(icon(IconName::Play, 11.0, p.primary_fg))
+                                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                    if event.keystroke.key == "enter"
+                                        || event.keystroke.key == "space"
+                                    {
+                                        cx.stop_propagation();
+                                        this.start_game(cx);
+                                    }
+                                }))
+                                .child(icon(IconName::Play, 12.0, p.primary_fg))
                                 .child("开始游戏");
                         }
                         btn
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(2.0))
-                            .child(
-                                div()
-                                    .id("footer-hotkey-chip")
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .px(px(4.0))
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(p.surface_hover))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.open_settings_modal(cx)),
-                                    )
-                                    .child(icon(IconName::Keyboard, 11.0, p.muted))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .whitespace_nowrap()
-                                            .text_color(p.muted)
-                                            .child(self.hotkey_mode.footer_label()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("footer-settings-btn")
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .px(px(5.0))
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(p.surface_hover))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.open_settings_modal(cx)),
-                                    )
-                                    .child(icon(IconName::Settings2, 11.0, p.text_secondary))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .whitespace_nowrap()
-                                            .text_color(p.text_secondary)
-                                            .child("设置"),
-                                    ),
-                            ),
-                    ),
+                    }),
             )
     }
 
     pub(super) fn render_header(
         &self,
-        main_w: f32,
-        pad_x: f32,
-        connected: bool,
+        width: f32,
+        maximized: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let active_count = count_active_mods(&self.snap);
-        let reset_label = if active_count > 0 {
-            format!("还原 ({active_count})")
-        } else {
-            "还原".to_string()
+        let theme = div()
+            .id("sidebar-theme-btn")
+            .size(px(28.))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .flex()
+            .items_center()
+            .justify_center()
+            .tooltip(|w, cx| simple_tooltip("切换主题", w, cx))
+            .hover(|s| s.bg(p.surface_hover))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let next = if this.theme_mode == ThemeMode::Dark {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                };
+                this.set_theme_mode(next, cx);
+            }))
+            .child(icon(
+                if self.theme_mode == ThemeMode::Dark {
+                    IconName::Sun
+                } else {
+                    IconName::Moon
+                },
+                15.,
+                p.muted,
+            ));
+        let settings = div()
+            .id("settings-btn")
+            .size(px(28.))
+            .rounded(px(6.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .tooltip(|w, cx| simple_tooltip("设置", w, cx))
+            .track_focus(&self.settings_gear_focus)
+            .when(self.show_settings_modal, |s| s.bg(p.sidebar_accent))
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                if this.settings_gear_hovered != *hovered {
+                    this.settings_gear_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .hover(|s| s.bg(p.surface_hover))
+            .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.show_settings_modal {
+                    this.close_settings(cx);
+                } else {
+                    this.open_settings_modal(cx);
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                    cx.stop_propagation();
+                    if this.show_settings_modal {
+                        this.close_settings(cx);
+                    } else {
+                        this.open_settings_modal(cx);
+                    }
+                }
+            }))
+            .child(icon(
+                IconName::Settings2,
+                15.,
+                if self.show_settings_modal {
+                    p.accent_ink
+                } else {
+                    p.muted
+                },
+            ));
+        let mini = super::ui::icon_button("btn-enter-mini", IconName::PictureInPicture2, p)
+            .tooltip(|w, cx| simple_tooltip("迷你窗", w, cx))
+            .on_click(cx.listener(|this, _, window, cx| this.set_mini_mode(true, window, cx)));
+        let search_w = search_width(width);
+        let query_empty = self.search_query.is_empty();
+        let drag = || {
+            div()
+                .h_full()
+                .flex_1()
+                .window_control_area(WindowControlArea::Drag)
         };
-        let c_reset = self.client.clone();
-        let ent_fold = cx.entity().clone();
-        let compact_fold = main_w < 580.0;
-        let compact_mini = main_w < 480.0;
+        div()
+            .flex()
+            .items_center()
+            .h(px(48.))
+            .flex_shrink_0()
+            .bg(p.topbar)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                drag()
+                    .flex()
+                    .items_center()
+                    .child(div().w(px(8.)))
+                    .gap(px(8.))
+                    .child(img("app.png").size(px(24.)))
+                    .child(crate::APP_TITLE),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(search_w))
+                    .on_mouse_down_out(super::ui::blur_input_on_outside_press(&self.search_input))
+                    .flex()
+                    .items_center()
+                    .child(
+                        Input::new(&self.search_input)
+                            .with_size(Size::Medium)
+                            .h(px(32.))
+                            .cleanable(true)
+                            .when(query_empty, |input| {
+                                input.suffix(
+                                    div()
+                                        .h(px(20.))
+                                        .px(px(4.))
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(p.border_strong)
+                                        .bg(p.raised)
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(type_scale::META))
+                                        .line_height(px(18.))
+                                        .whitespace_nowrap()
+                                        .text_color(p.muted)
+                                        .child("Ctrl+F"),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(drag())
+                    .child(theme)
+                    .child(settings)
+                    .child(mini)
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                    .child(caption_button(
+                        "minimize",
+                        WindowControlArea::Min,
+                        "\u{e921}",
+                        p,
+                    ))
+                    .child(caption_button(
+                        "maximize",
+                        WindowControlArea::Max,
+                        if maximized { "\u{e923}" } else { "\u{e922}" },
+                        p,
+                    ))
+                    .child(caption_button(
+                        "close",
+                        WindowControlArea::Close,
+                        "\u{e8bb}",
+                        p,
+                    )),
+            )
+    }
 
+    pub(super) fn trainer_toolbar(
+        &self,
+        main_w: f32,
+        pad_x: f32,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let compact_actions = main_w < 520.0;
         let mut header = div()
             .flex_shrink_0()
-            .h(px(46.0))
+            .h(px(40.0))
             .px(px(pad_x))
-            .bg(p.surface)
+            .bg(p.topbar)
             .border_b_1()
             .border_color(p.border)
             .flex()
             .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(self.active_module.icon(), 14.0, p.accent))
-                    .child(
-                        div()
-                            .text_sm()
-                            .whitespace_nowrap()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(self.active_module.title()),
-                    ),
-            )
-            .child(div().flex_1().min_w(px(6.0)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(110.0))
-                    .max_w(px(230.0))
-                    .child(
-                        Input::new(&self.search_input)
-                            .with_size(Size::Small)
-                            .cleanable(true),
-                    ),
-            )
-            .child({
-                let mut mini_btn = div()
-                    .id("btn-enter-mini")
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(if compact_mini { 6.0 } else { 8.0 }))
-                    .py(px(if compact_mini { 4.5 } else { 3.5 }))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.border_strong)
-                    .bg(p.surface)
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text)
-                    .hover(|s| s.bg(p.surface_hover))
-                    .active(|s| s.bg(p.surface_active))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_mini_mode(true, window, cx);
-                    }))
-                    .child(icon(IconName::PictureInPicture2, 12.0, p.text_secondary));
-                if !compact_mini {
-                    mini_btn = mini_btn.child("迷你");
-                }
-                mini_btn
-            });
-
-        if self.active_module == ModuleId::Trainer {
-            if compact_fold {
-                header = header.child(
-                    div()
-                        .id("btn-fold-all")
-                        .flex_shrink_0()
-                        .px(px(6.0))
-                        .py(px(4.5))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(p.border_strong)
-                        .bg(p.surface)
-                        .hover(|s| s.bg(p.surface_hover))
-                        .active(|s| s.bg(p.surface_active))
-                        .on_click(move |_, _, cx| {
-                            ent_fold.update(cx, |this, cx| this.toggle_fold_all(cx));
-                        })
-                        .child(icon(IconName::ChevronsUpDown, 12.0, p.text_secondary)),
-                );
+            .gap(px(8.0))
+            .child(div().flex_1().min_w(px(4.0)));
+        let only = self.trainer_view.active_only;
+        let active_count = count_active_mods(&self.snap);
+        let filter_label = if main_w < 680.0 {
+            "仅看已开启".to_string()
+        } else {
+            format!("仅看已开启 ({active_count})")
+        };
+        let mut filter = div()
+            .id("only-active")
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .h(px(32.0))
+            .px(px(if compact_actions { 0.0 } else { 9.0 }))
+            .when(compact_actions, |d| d.w(px(32.0)))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if only {
+                p.accent_border
             } else {
-                header = header.child(action_btn(
-                    "btn-fold-all",
-                    Some(IconName::ChevronsUpDown),
-                    "全部折/展",
-                    true,
-                    p,
-                    move |cx| {
-                        ent_fold.update(cx, |this, cx| this.toggle_fold_all(cx));
-                    },
-                ));
-            }
+                rgba(0x00000000).into()
+            })
+            .bg(if only {
+                p.accent_soft
+            } else {
+                rgba(0x00000000).into()
+            })
+            .text_size(px(type_scale::CONTROL))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(if only { p.accent_ink } else { p.text_secondary })
+            .track_focus(&self.trainer_actions_focus[0])
+            .focus(move |s| {
+                if only {
+                    s.border_color(p.accent_ink)
+                        .bg(p.accent_soft)
+                        .text_color(p.accent_ink)
+                } else {
+                    s.border_color(p.accent_ink)
+                        .bg(p.surface_hover)
+                        .text_color(p.text)
+                }
+            })
+            .tooltip(|w, cx| simple_tooltip("仅看已开启", w, cx))
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                if this.trainer_filter_hovered != *hovered {
+                    this.trainer_filter_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .when(!only, |d| d.hover(|s| s.bg(p.surface_hover)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.trainer_actions_focus[0], cx);
+                this.trainer_view.active_only = !this.trainer_view.active_only;
+                this.trainer_view.active_collapsed.clear();
+                cx.notify();
+            }))
+            .child(icon(
+                IconName::ListFilter,
+                14.0,
+                if only { p.accent_ink } else { p.muted },
+            ));
+        if !compact_actions {
+            filter = filter.child(filter_label);
         }
+        header = header.child(filter);
 
-        header.child(action_btn(
-            "btn-reset-all",
-            Some(IconName::RotateCcw),
-            reset_label,
-            connected,
-            p,
-            move |_| {
-                c_reset.run_action_with_toast(ActionCommand::RollbackAll, "已还原全部修改");
-            },
-        ))
+        let reset_label = if active_count > 0 {
+            format!("还原全部 ({active_count})")
+        } else {
+            "还原全部".to_string()
+        };
+        let ent_reset = cx.entity().clone();
+        let reset_btn = if compact_actions {
+            topbar_icon_btn(
+                "btn-reset-page",
+                IconName::RotateCcw,
+                active_count > 0,
+                p,
+                &self.trainer_actions_focus[1],
+                move |cx| {
+                    ent_reset.update(cx, |this, cx| {
+                        this.client.run_action_with_toast(
+                            er_protocol::ActionCommand::RollbackAll,
+                            "已还原全部修改",
+                        );
+                        cx.notify();
+                    });
+                },
+            )
+            .into_any_element()
+        } else {
+            topbar_btn(
+                "btn-reset-page",
+                Some(IconName::RotateCcw),
+                reset_label,
+                active_count > 0,
+                p,
+                &self.trainer_actions_focus[1],
+                move |cx| {
+                    ent_reset.update(cx, |this, cx| {
+                        this.client.run_action_with_toast(
+                            er_protocol::ActionCommand::RollbackAll,
+                            "已还原全部修改",
+                        );
+                        cx.notify();
+                    });
+                },
+            )
+            .into_any_element()
+        };
+        header = header.child(
+            div()
+                .id("reset-page-tip")
+                .flex_shrink_0()
+                .on_hover(cx.listener(|this, hovered, _, cx| {
+                    if this.trainer_reset_hovered != *hovered {
+                        this.trainer_reset_hovered = *hovered;
+                        cx.notify();
+                    }
+                }))
+                .tooltip(|w, cx| simple_tooltip("还原全部临时修改，保留存档和设置", w, cx))
+                .child(reset_btn),
+        );
+        header
+    }
+}
+
+// Keep both sides equally wide, including the three system controls.
+fn search_width(width: f32) -> f32 {
+    (width - 2. * (3. * 28. + 12. + 3. * 46. + 12.)).clamp(96., 320.)
+}
+
+fn caption_button(
+    id: &'static str,
+    area: WindowControlArea,
+    glyph: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(46.))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .window_control_area(area)
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .font_family("Segoe MDL2 Assets")
+        .text_size(px(10.))
+        .text_color(p.text)
+        .hover(move |s| {
+            if id == "close" {
+                s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+            } else {
+                s.bg(p.surface_hover)
+            }
+        })
+        .child(glyph)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn centered_search_leaves_room_for_all_window_controls() {
+        for w in [760., 800., 1060., 1440.] {
+            let search = super::search_width(w);
+            assert!((w - search) / 2. >= 3. * 28. + 12. + 3. * 46.);
+            assert!((260.0..=320.0).contains(&search));
+        }
+        assert_eq!(super::search_width(1060.), 320.);
     }
 }

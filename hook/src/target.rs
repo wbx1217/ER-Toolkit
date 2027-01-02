@@ -4,6 +4,10 @@ use eldenring::cs::{
 use er_protocol::TargetSnapshot;
 use fromsoftware_shared::FromStatic;
 
+#[cfg(feature = "hud-study")]
+#[path = "hud_study.rs"]
+pub(crate) mod study;
+
 const MAX_SPEFFECT_NODES: usize = 512;
 
 fn sanitize_mult(v: f32) -> f32 {
@@ -72,6 +76,16 @@ fn read_resist_module(modules: &ChrInsModuleContainer) -> ([i32; 7], [i32; 7]) {
 /// Pure read-only snapshot of the currently locked-on enemy.
 /// Zero memory writes, zero new AOB scans.
 pub fn sample_locked_target() -> Option<TargetSnapshot> {
+    sample_target(true)
+}
+
+pub(crate) fn locked_handle() -> Option<eldenring::cs::FieldInsHandle> {
+    let world = unsafe { WorldChrMan::instance() }.ok()?;
+    let handle = world.main_player.as_deref()?.locked_on_enemy;
+    (!handle.is_empty()).then_some(handle)
+}
+
+pub(crate) fn sample_target(dynamic: bool) -> Option<TargetSnapshot> {
     let world = unsafe { WorldChrMan::instance() }.ok()?;
     let player = world.main_player.as_deref()?;
     if player.locked_on_enemy.is_empty() {
@@ -125,33 +139,46 @@ pub fn sample_locked_target() -> Option<TargetSnapshot> {
     };
 
     // Fold active SpEffect damage_cut_rate modifiers over NPC_PARAM_ST base.
-    let speffect_mods = target
-        .special_effect
-        .entries()
-        .take(MAX_SPEFFECT_NODES)
-        .filter_map(|entry| {
-            let ptr = entry.param_data?;
-            if (ptr.as_ptr() as usize) <= 0x10000 {
-                return None;
-            }
-            let sp = unsafe { ptr.as_ref() };
-            Some([
-                sp.neutral_damage_cut_rate(),
-                sp.slash_damage_cut_rate(),
-                sp.blow_damage_cut_rate(),
-                sp.thrust_damage_cut_rate(),
-                sp.magic_damage_cut_rate(),
-                sp.fire_damage_cut_rate(),
-                sp.thunder_damage_cut_rate(),
-                sp.dark_damage_cut_rate(),
-            ])
-        });
-    let damage_mults = fold_speffect_damage_cuts(base_damage_mults, speffect_mods);
+    #[cfg(feature = "hud-study")]
+    let mut trace = study::Sample::new();
+    let damage_mults = if dynamic {
+        let speffect_mods = target
+            .special_effect
+            .entries()
+            .take(MAX_SPEFFECT_NODES)
+            .filter_map(|entry| {
+                #[cfg(feature = "hud-study")]
+                {
+                    trace.visited += 1;
+                }
+                let ptr = entry.param_data?;
+                if (ptr.as_ptr() as usize) <= 0x10000 {
+                    return None;
+                }
+                let sp = unsafe { ptr.as_ref() };
+                let rates = [
+                    sp.neutral_damage_cut_rate(),
+                    sp.slash_damage_cut_rate(),
+                    sp.blow_damage_cut_rate(),
+                    sp.thrust_damage_cut_rate(),
+                    sp.magic_damage_cut_rate(),
+                    sp.fire_damage_cut_rate(),
+                    sp.thunder_damage_cut_rate(),
+                    sp.dark_damage_cut_rate(),
+                ];
+                #[cfg(feature = "hud-study")]
+                trace.observe(entry.param_id, sp.state_info(), rates);
+                Some(rates)
+            });
+        fold_speffect_damage_cuts(base_damage_mults, speffect_mods)
+    } else {
+        base_damage_mults
+    };
 
     let status_immune = compute_status_immunity(param_resists, status_max);
     let is_common_enemy = matches!(target.chr_type, ChrType::Npc);
 
-    Some(TargetSnapshot {
+    let snapshot = TargetSnapshot {
         hp: data.hp,
         max_hp: data.max_hp,
         fp: data.fp,
@@ -167,7 +194,12 @@ pub fn sample_locked_target() -> Option<TargetSnapshot> {
         status_max,
         status_immune,
         is_common_enemy,
-    })
+    };
+    #[cfg(feature = "hud-study")]
+    if dynamic {
+        trace.submit(target.npc_param_id, sa.poise_broken_state, &snapshot);
+    }
+    Some(snapshot)
 }
 
 #[cfg(test)]

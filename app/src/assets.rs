@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
-use gpui_kit::assets::{Assets as DefaultAssets, icon_assets};
 #[cfg(test)]
 use gpui_kit::assets::IconName;
+use gpui_kit::assets::{Assets as DefaultAssets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
 // Non-default Lucide icons statically embedded via `icon_assets!`.
@@ -14,7 +14,6 @@ icon_assets!(
         Package,
         Swords,
         Archive,
-        Layers,
         Shield,
         Sparkles,
         Crown,
@@ -34,8 +33,17 @@ icon_assets!(
         PinOff,
         Maximize2,
         PictureInPicture2,
+        Upload,
         Download,
-        Move,
+        Trash,
+        Pencil,
+        ChevronLeft,
+        ShieldCheck,
+        CircleAlert,
+        HardDrive,
+        Save,
+        Image,
+        ImageOff,
         X,
     ]
 );
@@ -47,7 +55,10 @@ const HUD_ASSETS: &[(&str, &[u8])] = &[
     ("hud/pierce.png", include_bytes!("../assets/hud/pierce.png")),
     ("hud/magic.png", include_bytes!("../assets/hud/magic.png")),
     ("hud/fire.png", include_bytes!("../assets/hud/fire.png")),
-    ("hud/lightning.png", include_bytes!("../assets/hud/lightning.png")),
+    (
+        "hud/lightning.png",
+        include_bytes!("../assets/hud/lightning.png"),
+    ),
     ("hud/holy.png", include_bytes!("../assets/hud/holy.png")),
     ("hud/poison.png", include_bytes!("../assets/hud/poison.png")),
     ("hud/rot.png", include_bytes!("../assets/hud/rot.png")),
@@ -55,25 +66,73 @@ const HUD_ASSETS: &[(&str, &[u8])] = &[
     ("hud/blight.png", include_bytes!("../assets/hud/blight.png")),
     ("hud/frost.png", include_bytes!("../assets/hud/frost.png")),
     ("hud/sleep.png", include_bytes!("../assets/hud/sleep.png")),
-    ("hud/madness.png", include_bytes!("../assets/hud/madness.png")),
-    ("hud/buddy_waku.png", include_bytes!("../assets/hud/buddy_waku.png")),
-    ("hud/cond_waku.png", include_bytes!("../assets/hud/cond_waku.png")),
-    ("hud/bar_edge.png", include_bytes!("../assets/hud/bar_edge.png")),
-    ("hud/bar_red.png", include_bytes!("../assets/hud/bar_red.png")),
-    ("hud/bar_blue.png", include_bytes!("../assets/hud/bar_blue.png")),
-    ("hud/bar_green.png", include_bytes!("../assets/hud/bar_green.png")),
-    ("hud/bar_yellow.png", include_bytes!("../assets/hud/bar_yellow.png")),
-    ("hud/bar_poison.png", include_bytes!("../assets/hud/bar_poison.png")),
-    ("hud/bar_rot.png", include_bytes!("../assets/hud/bar_rot.png")),
-    ("hud/bar_bleed.png", include_bytes!("../assets/hud/bar_bleed.png")),
-    ("hud/bar_blight.png", include_bytes!("../assets/hud/bar_blight.png")),
-    ("hud/bar_frost.png", include_bytes!("../assets/hud/bar_frost.png")),
-    ("hud/bar_sleep.png", include_bytes!("../assets/hud/bar_sleep.png")),
-    ("hud/bar_madness.png", include_bytes!("../assets/hud/bar_madness.png")),
+    (
+        "hud/madness.png",
+        include_bytes!("../assets/hud/madness.png"),
+    ),
+    (
+        "hud/buddy_waku.png",
+        include_bytes!("../assets/hud/buddy_waku.png"),
+    ),
+    (
+        "hud/cond_waku.png",
+        include_bytes!("../assets/hud/cond_waku.png"),
+    ),
+    (
+        "hud/bar_edge.png",
+        include_bytes!("../assets/hud/bar_edge.png"),
+    ),
+    (
+        "hud/bar_red.png",
+        include_bytes!("../assets/hud/bar_red.png"),
+    ),
+    (
+        "hud/bar_blue.png",
+        include_bytes!("../assets/hud/bar_blue.png"),
+    ),
+    (
+        "hud/bar_green.png",
+        include_bytes!("../assets/hud/bar_green.png"),
+    ),
+    (
+        "hud/bar_yellow.png",
+        include_bytes!("../assets/hud/bar_yellow.png"),
+    ),
+    (
+        "hud/bar_poison.png",
+        include_bytes!("../assets/hud/bar_poison.png"),
+    ),
+    (
+        "hud/bar_rot.png",
+        include_bytes!("../assets/hud/bar_rot.png"),
+    ),
+    (
+        "hud/bar_bleed.png",
+        include_bytes!("../assets/hud/bar_bleed.png"),
+    ),
+    (
+        "hud/bar_blight.png",
+        include_bytes!("../assets/hud/bar_blight.png"),
+    ),
+    (
+        "hud/bar_frost.png",
+        include_bytes!("../assets/hud/bar_frost.png"),
+    ),
+    (
+        "hud/bar_sleep.png",
+        include_bytes!("../assets/hud/bar_sleep.png"),
+    ),
+    (
+        "hud/bar_madness.png",
+        include_bytes!("../assets/hud/bar_madness.png"),
+    ),
 ];
 
 fn hud_asset(path: &str) -> Option<&'static [u8]> {
-    HUD_ASSETS.iter().find(|&&(p, _)| p == path).map(|&(_, b)| b)
+    HUD_ASSETS
+        .iter()
+        .find(|&&(p, _)| p == path)
+        .map(|&(_, b)| b)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -81,6 +140,9 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == "app.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/app.png"))));
+        }
         if let Some(bytes) = hud_asset(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
@@ -103,8 +165,6 @@ pub const USED_ICONS: &[IconName] = &[
     IconName::Package,
     IconName::Swords,
     IconName::Archive,
-    IconName::Layers,
-    IconName::BookOpen,
     IconName::Shield,
     IconName::Sparkles,
     IconName::Crown,
@@ -123,14 +183,22 @@ pub const USED_ICONS: &[IconName] = &[
     IconName::Settings2,
     IconName::Settings,
     IconName::Info,
+    IconName::Upload,
     IconName::Download,
-    IconName::Move,
     IconName::Keyboard,
     IconName::Gamepad2,
     IconName::ArrowLeftRight,
     IconName::ChevronDown,
+    IconName::ChevronLeft,
     IconName::ChevronRight,
-    IconName::ChevronsUpDown,
+    IconName::Trash,
+    IconName::Pencil,
+    IconName::ShieldCheck,
+    IconName::CircleAlert,
+    IconName::HardDrive,
+    IconName::Save,
+    IconName::Image,
+    IconName::ImageOff,
     IconName::Play,
     IconName::Plus,
     IconName::Check,

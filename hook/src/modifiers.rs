@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use eldenring::cs::{
-    CSEventManImp, ChrInsExt, ChrInsModuleContainer, GameDataMan, GameMan, PlayerIns,
-    SoloParamRepository, SpEffectParam, SpEffectVfxParam, SpecialEffect, SpecialEffectEntry,
-    TimeTransitionParams, WorldAreaTime,
+    CSChrBehaviorModule, CSEventManImp, ChrInsExt, ChrInsModuleContainer, GameDataMan, GameMan,
+    PlayerIns, SoloParamRepository, SpEffectParam, SpEffectVfxParam, SpecialEffect,
+    SpecialEffectEntry, TimeTransitionParams, WorldAreaTime,
 };
 use fromsoftware_shared::FromStatic;
 
@@ -26,37 +26,28 @@ const MAX_SPEFFECT_NODES: usize = 512;
 
 const _: () = assert!(std::mem::offset_of!(SpecialEffect, owner) == 0x10);
 const _: () = assert!(std::mem::offset_of!(SpecialEffectEntry, removal_timer) == 0x40);
+const _: () = assert!(std::mem::offset_of!(CSChrBehaviorModule, animation_speed) == 0x17c8);
 
 pub(crate) fn sanitize_time_multiplier(v: f32) -> f32 {
     if v.is_finite() && v > 0.0 { v } else { 1.0 }
 }
 
-fn hash_session(save_slot: i32, char_name: &[u16; 17]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in save_slot.to_le_bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    for &unit in char_name {
-        for b in unit.to_le_bytes() {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        if unit == 0 {
-            break;
-        }
-    }
-    if hash == 0 { 1 } else { hash }
-}
+use er_protocol::hash_session;
 
 pub(crate) fn current_session_id() -> u64 {
     let Ok(gdm) = (unsafe { GameDataMan::instance() }) else {
         return 0;
     };
-    let save_slot = unsafe { GameMan::instance() }
-        .map(|gm| gm.save_slot)
-        .unwrap_or(-1);
-    hash_session(save_slot, &gdm.main_player_game_data.character_name)
+    let Ok(game) = (unsafe { GameMan::instance() }) else {
+        return 0;
+    };
+    if !(0..10).contains(&game.save_slot)
+        || game.character_name_is_empty
+        || gdm.main_player_game_data.character_name[0] == 0
+    {
+        return 0;
+    }
+    hash_session(game.save_slot, &gdm.main_player_game_data.character_name)
 }
 
 /// Traverses `SpecialEffect` doubly-linked list via raw `*mut` pointers from `&mut self`,
@@ -117,6 +108,9 @@ fn time_diff_minutes(h1: u32, m1: u32, h2: u32, m2: u32) -> u32 {
 }
 
 fn patch_lantern_vfx(rollback: &mut RollbackManager, torch_head: bool) {
+    if !torch_head && rollback.orig_lantern_vfx.is_none() {
+        return;
+    }
     let saved_ids: Vec<u32> = if let Some(orig) = &rollback.orig_lantern_vfx {
         orig.iter().map(|(id, _, _)| *id).collect()
     } else {
@@ -155,6 +149,7 @@ fn patch_lantern_vfx(rollback: &mut RollbackManager, torch_head: bool) {
     let Some(orig) = rollback.orig_lantern_vfx.as_ref() else {
         return;
     };
+    let mut restored = !torch_head;
     for (idx, &(vfx_id, orig_sfx, orig_dmy)) in orig.iter().enumerate() {
         if let Some(row) = repo.get_mut::<SpEffectVfxParam>(vfx_id) {
             if torch_head {
@@ -168,7 +163,12 @@ fn patch_lantern_vfx(rollback: &mut RollbackManager, torch_head: bool) {
                 row.set_midst_sfx_id(orig_sfx);
                 row.set_midst_dmy_id(orig_dmy);
             }
+        } else {
+            restored = false;
         }
+    }
+    if restored {
+        rollback.orig_lantern_vfx = None;
     }
 }
 
@@ -217,36 +217,87 @@ fn fill_player_resistances(player: &PlayerIns) {
     }
 }
 
-fn is_locomotion_anim_id(anim_id: i32) -> bool {
-    anim_id >= 0 && (anim_id / 1_000_000) < 600 && (anim_id % 1_000_000) < 20_000
-}
-
-pub(crate) fn is_player_locomoting(player: &PlayerIns) -> bool {
-    let flags = player.chr_ins.modules.action_flag.action_modifiers_flags;
-    if flags.dodging()
-        || flags.perfect_invincibility()
-        || flags.force_parry_mode()
-        || flags.super_armor()
-    {
-        return false;
-    }
-    let ta = &player.chr_ins.modules.time_act;
-    let cur = &ta.anim_queue[(ta.read_idx as usize) % ta.anim_queue.len()];
-    is_locomotion_anim_id(cur.anim_id)
-}
-
-pub(crate) fn reset_player_and_mount_speed(player: &mut PlayerIns) {
-    player.chr_ins.modules.behavior.animation_speed = 1.0;
-    if player.chr_ins.modules.ride.is_mounted
-        && let Some(mut mount_ptr) = player.chr_ins.modules.ride.last_mounted
-    {
-        unsafe {
-            mount_ptr.as_mut().modules.behavior.animation_speed = 1.0;
+pub(crate) fn update_hit(player: &mut PlayerIns, rb: &mut RollbackManager) {
+    let chr = &mut player.chr_ins;
+    if rb.god_mode_active {
+        if rb.orig_hit.is_none_or(|(h, _)| h != chr.field_ins_handle) {
+            rb.orig_hit = Some((chr.field_ins_handle, chr.debug_flags.disabled_hit()));
         }
+        chr.debug_flags.set_disabled_hit(true);
+    } else if let Some((handle, old)) = rb.orig_hit.take()
+        && handle == chr.field_ins_handle
+    {
+        chr.debug_flags.set_disabled_hit(old);
     }
+    rb.god_mode_reset_pending = false;
+}
+
+pub(crate) fn update_speed(player: &mut PlayerIns, rb: &mut RollbackManager) {
+    let chr = &mut player.chr_ins;
+    let handle = chr.field_ins_handle;
+    let current = &mut chr.modules.behavior.animation_speed;
+    if let Some(speed) = rb.player_speed {
+        if rb.orig_speed.is_none_or(|(h, _)| h != handle) {
+            rb.orig_speed = Some((handle, *current))
+        }
+        *current = speed;
+    } else if let Some((h, old)) = rb.orig_speed.take()
+        && h == handle
+    {
+        *current = old;
+    }
+    rb.speed_reset_pending = false;
+    let mounted = chr.modules.ride.is_mounted;
+    if mounted && let Some(mut ptr) = chr.modules.ride.last_mounted {
+        let mount = unsafe { ptr.as_mut() };
+        let h = mount.field_ins_handle;
+        let current = &mut mount.modules.behavior.animation_speed;
+        if let Some(speed) = rb.player_speed {
+            if rb.orig_mount.is_none_or(|(prev, _)| prev != h) {
+                rb.orig_mount = Some((h, *current))
+            }
+            *current = speed;
+        } else if let Some((prev, old)) = rb.orig_mount.take()
+            && prev == h
+        {
+            *current = old;
+        }
+    } else if !mounted && chr.modules.ride.last_mounted.is_none() {
+        rb.orig_mount = None;
+    }
+    rb.mount_speed_reset_pending = rb.player_speed.is_none() && rb.orig_mount.is_some();
+}
+
+pub(crate) fn sync_character(rollback: &mut RollbackManager) {
+    let session = current_session_id();
+    if session == 0 || session == rollback.last_session_id {
+        return;
+    }
+    let Some(player) = main_player_mut() else {
+        return;
+    };
+    if rollback.last_session_id != 0 {
+        if rollback.pending_warp.is_some() {
+            patch::uninstall_warp_hooks(rollback);
+        }
+        rollback.rematches.clear_on_title_screen();
+    }
+    rollback.observe_character(session, unsafe {
+        player.player_game_data.as_ref().rune_arc_active
+    });
 }
 
 pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
+    sync_character(rollback);
+    if rollback.damage_reset_pending {
+        patch::uninstall_damage_hook(rollback);
+    }
+    crate::challenge::tick(rollback);
+    if rollback.retry_cleanup {
+        restore_patches(rollback);
+        patch_lantern_vfx(rollback, false);
+        rollback.retry_cleanup = rollback.has_unrestored_patches();
+    }
     // Drain singleton-level deferred rollbacks whenever their singletons become ready.
     if rollback.dbg_flags_reset_pending
         && let Some(flags) = dbg_flags_mut()
@@ -275,27 +326,59 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         rollback.time_reset_pending = false;
     }
 
-    if rollback.pickup_ranges_restore_pending && !rollback.auto_pickup_active {
+    if rollback.pickup_ranges_restore_pending {
         let _ = pickup::sync_ranges(rollback);
     }
 
+    let player_state = main_player_mut()
+        .as_deref()
+        .map(crate::arena::snapshot_player);
+    let cur_session = current_session_id();
+    if let Some(ps) = player_state
+        && cur_session != 0
+        && cur_session == rollback.last_session_id
+        && !rollback.retry_cleanup
+    {
+        rollback
+            .rematches
+            .reconcile(cur_session, ps.block_id as i32, ps.pos);
+    }
+    let can_respawn_warp = !rollback.challenge.busy()
+        && rollback.pending_warp.is_none()
+        && rollback.rest_countdown.is_none()
+        && crate::challenge::own_world().is_ok();
+    if let Some(target) = rollback
+        .rematches
+        .tick_world(cur_session, player_state, can_respawn_warp)
+    {
+        if patch::warp_to_block(target, true, rollback) {
+            rollback.rematches.confirm_respawn_warp();
+        } else {
+            rollback.rematches.retry_respawn_warp();
+        }
+    }
+
     let player_opt = main_player_mut();
+    if let Some(hook) = &rollback.fall_hook {
+        hook.track(player_opt.as_deref().filter(|_| !rollback.retry_cleanup));
+    }
 
     let mut warp_event = None;
     if let Some(pending) = rollback.pending_warp.as_mut() {
-        pending.frames_elapsed += 1;
+        pending.frames_elapsed = pending.frames_elapsed.saturating_add(1);
         if player_opt.is_none() {
             pending.saw_loading = true;
         }
         let landed = pending.saw_loading && player_opt.is_some();
         let timed_out = pending.frames_elapsed >= WARP_HOOK_TIMEOUT_FRAMES;
         if landed || timed_out {
+            rollback.challenge.warp_ended(landed);
             warp_event = Some(landed && pending.restore_on_land);
         }
     }
     if let Some(should_restore) = warp_event {
         patch::uninstall_warp_hooks(rollback);
-        if should_restore {
+        if should_restore && rollback.pending_warp.is_none() {
             rollback.rest_countdown = Some(POST_WARP_REST_DELAY_FRAMES);
         }
     }
@@ -330,6 +413,8 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
             .is_some_and(|gm| gm.save_slot < 0 || gm.character_name_is_empty)
         {
             rollback.saw_title_screen = true;
+            rollback.challenge.cancel();
+            rollback.rematches.clear_on_title_screen();
             if rollback.pending_warp.is_some() {
                 patch::uninstall_warp_hooks(rollback);
             }
@@ -338,26 +423,13 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         return;
     };
 
-    let cur_session = current_session_id();
-    if rollback.last_session_id != 0 && cur_session != 0 && cur_session != rollback.last_session_id
-    {
-        log_line("character switch detected; preserving active modifiers for new character");
-        if rollback.pending_warp.is_some() {
-            patch::uninstall_warp_hooks(rollback);
-        }
-        let new_char_rune_arc = unsafe { player.player_game_data.as_ref().rune_arc_active };
-        rollback.prepare_character_switch(new_char_rune_arc);
-        rollback.saw_title_screen = true;
-        rollback.was_in_world = false;
-        rollback.last_session_id = cur_session;
+    if cur_session == 0 || cur_session != rollback.last_session_id {
+        return;
     }
 
     // Re-enforce singleton/param-backed toggles after returning from loading or title screen.
     if !rollback.was_in_world {
         rollback.was_in_world = true;
-        if cur_session != 0 {
-            rollback.last_session_id = cur_session;
-        }
         if let Some(flags) = dbg_flags_mut() {
             for &id in &rollback.active_toggles {
                 if let Some(slot) = dbg_flag_mut(flags, id) {
@@ -370,14 +442,18 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
                 }
             }
         }
-        if rollback.active_toggles.contains(&er_protocol::ids::SHOW_ALL_MAPS)
+        if rollback
+            .active_toggles
+            .contains(&er_protocol::ids::SHOW_ALL_MAPS)
             && let Some(ptr) = world::map_debug_flag_ptr(0)
         {
             unsafe {
                 *ptr = true;
             }
         }
-        if rollback.active_toggles.contains(&er_protocol::ids::SHOW_ALL_GRACES)
+        if rollback
+            .active_toggles
+            .contains(&er_protocol::ids::SHOW_ALL_GRACES)
             && let Some(ptr) = world::map_debug_flag_ptr(1)
         {
             unsafe {
@@ -409,16 +485,6 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         player.chr_ins.remove_speffect(LANTERN_SPEFFECT_ID);
         rollback.light_remove_pending = false;
     }
-    if rollback.mount_speed_reset_pending
-        && rollback.player_speed.is_none()
-        && player.chr_ins.modules.ride.is_mounted
-        && let Some(mut mount_ptr) = player.chr_ins.modules.ride.last_mounted
-    {
-        unsafe {
-            mount_ptr.as_mut().modules.behavior.animation_speed = 1.0;
-        }
-        rollback.mount_speed_reset_pending = false;
-    }
 
     // True Time Lock: keep multiplier at 0 AND snap clock back after death/respawn jumps.
     if rollback.freeze_time_active
@@ -436,12 +502,8 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         }
     }
 
-    if rollback.god_mode_active {
-        player.chr_ins.debug_flags.set_disabled_hit(true);
-        rollback.god_mode_reset_pending = false;
-    } else if rollback.god_mode_reset_pending {
-        player.chr_ins.debug_flags.set_disabled_hit(false);
-        rollback.god_mode_reset_pending = false;
+    if rollback.god_mode_active || rollback.god_mode_reset_pending {
+        update_hit(player, rollback);
     }
 
     if rollback.inf_hp_active {
@@ -469,29 +531,11 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         fill_player_resistances(player);
     }
 
-    if let Some(speed) = rollback.player_speed {
-        let p_speed = if is_player_locomoting(player) {
-            speed
-        } else {
-            1.0
-        };
-        player.chr_ins.modules.behavior.animation_speed = p_speed;
-        if player.chr_ins.modules.ride.is_mounted
-            && let Some(mut mount_ptr) = player.chr_ins.modules.ride.last_mounted
-        {
-            let mount = unsafe { mount_ptr.as_mut() };
-            let mta = &mount.modules.time_act;
-            let mcur = &mta.anim_queue[(mta.read_idx as usize) % mta.anim_queue.len()];
-            mount.modules.behavior.animation_speed = if is_locomotion_anim_id(mcur.anim_id) {
-                speed
-            } else {
-                1.0
-            };
-        }
-        rollback.speed_reset_pending = false;
-    } else if rollback.speed_reset_pending {
-        reset_player_and_mount_speed(player);
-        rollback.speed_reset_pending = false;
+    if rollback.player_speed.is_some()
+        || rollback.speed_reset_pending
+        || rollback.mount_speed_reset_pending
+    {
+        update_speed(player, rollback);
     }
 
     if rollback.light_reapply_delay > 0 {
@@ -539,7 +583,40 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
     }
 }
 
-pub fn rollback_all(rollback: &mut RollbackManager) {
+fn restore_patches(rollback: &mut RollbackManager) {
+    let _ = crate::fall::disable(rollback);
+    let _ = patch::set_no_rune_loss(false, rollback);
+    let _ = patch::set_fast_travel(false, rollback);
+    parry::rollback_all(rollback);
+    if rollback.retry_cleanup {
+        pickup::uninstall_hook(rollback);
+    } else {
+        pickup::rollback_all(rollback);
+    }
+    patch::uninstall_damage_hook(rollback);
+
+    if let Some(orig) = rollback.orig_show_all_maps
+        && let Some(ptr) = world::map_debug_flag_ptr(0)
+    {
+        rollback.orig_show_all_maps = None;
+        unsafe {
+            *ptr = orig;
+        }
+    }
+    if let Some(orig) = rollback.orig_show_all_graces
+        && let Some(ptr) = world::map_debug_flag_ptr(1)
+    {
+        rollback.orig_show_all_graces = None;
+        unsafe {
+            *ptr = orig;
+        }
+    }
+
+    patch::uninstall_warp_hooks(rollback);
+}
+
+pub fn rollback_all(rollback: &mut RollbackManager) -> bool {
+    rollback.challenge.cancel();
     if let Some(flags) = dbg_flags_mut() {
         for (id, orig) in rollback.orig_dbg_flags.drain() {
             if let Some(slot) = dbg_flag_mut(flags, id) {
@@ -561,27 +638,7 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
         rollback.dbg_flags_reset_pending = true;
     }
 
-    let _ = patch::set_no_rune_loss(false, rollback);
-    let _ = patch::set_fast_travel(false, rollback);
-    parry::rollback_all(rollback);
-    pickup::rollback_all(rollback);
-    patch::uninstall_damage_hook(rollback);
-
-    if let Some(orig) = rollback.orig_show_all_maps.take()
-        && let Some(ptr) = world::map_debug_flag_ptr(0)
-    {
-        unsafe {
-            *ptr = orig;
-        }
-    }
-    if let Some(orig) = rollback.orig_show_all_graces.take()
-        && let Some(ptr) = world::map_debug_flag_ptr(1)
-    {
-        unsafe {
-            *ptr = orig;
-        }
-    }
-
+    restore_patches(rollback);
     rollback.freeze_time_active = false;
     rollback.locked_time = None;
     if let Some(orig_mult) = rollback.orig_time_multiplier {
@@ -594,15 +651,17 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
         }
     }
 
-    if rollback.player_speed.take().is_some() {
-        if let Some(player) = main_player_mut() {
-            let is_mounted = player.chr_ins.modules.ride.is_mounted;
-            reset_player_and_mount_speed(player);
-            rollback.speed_reset_pending = false;
-            rollback.mount_speed_reset_pending = !is_mounted;
+    let session = current_session_id();
+    let owns_player = session != 0 && session == rollback.last_session_id;
+    if rollback.player_speed.take().is_some()
+        || rollback.speed_reset_pending
+        || rollback.mount_speed_reset_pending
+    {
+        if let Some(player) = main_player_mut().filter(|_| owns_player) {
+            update_speed(player, rollback);
         } else {
-            rollback.speed_reset_pending = true;
-            rollback.mount_speed_reset_pending = true;
+            rollback.speed_reset_pending = rollback.orig_speed.is_some();
+            rollback.mount_speed_reset_pending = rollback.orig_mount.is_some();
         }
     }
 
@@ -610,7 +669,6 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
         apply_light_mode(0, rollback);
     }
 
-    patch::uninstall_warp_hooks(rollback);
     rollback.rest_countdown = None;
     rollback.light_reapply_delay = 0;
 
@@ -626,9 +684,8 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
 
     if rollback.god_mode_active || rollback.god_mode_reset_pending {
         rollback.god_mode_active = false;
-        if let Some(player) = main_player_mut() {
-            player.chr_ins.debug_flags.set_disabled_hit(false);
-            rollback.god_mode_reset_pending = false;
+        if let Some(player) = main_player_mut().filter(|_| owns_player) {
+            update_hit(player, rollback);
         } else {
             rollback.god_mode_reset_pending = true;
         }
@@ -639,7 +696,7 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
         || rollback.orig_rune_arc_active.is_some()
     {
         rollback.infinite_great_rune_active = false;
-        if let Some(player) = main_player_mut() {
+        if let Some(player) = main_player_mut().filter(|_| owns_player) {
             if let Some(orig) = rollback.orig_rune_arc_active.take() {
                 unsafe {
                     player.player_game_data.as_mut().rune_arc_active = orig;
@@ -652,7 +709,7 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
     }
 
     rollback.buff_duration_mult = 1.0;
-    if let Some(player) = main_player_mut() {
+    if let Some(player) = main_player_mut().filter(|_| owns_player) {
         restore_scaled_buffs(player, rollback);
     } else {
         rollback.scaled_buff_orig.clear();
@@ -660,22 +717,22 @@ pub fn rollback_all(rollback: &mut RollbackManager) {
     rollback.inf_hp_active = false;
     rollback.immune_status_active = false;
     rollback.active_toggles.clear();
-    log_line("RollbackAll completed");
+    rollback.retry_cleanup = rollback.has_unrestored_patches();
+    !rollback.retry_cleanup
+        && !rollback.dbg_flags_reset_pending
+        && !rollback.time_reset_pending
+        && !rollback.pickup_ranges_restore_pending
+        && !rollback.god_mode_reset_pending
+        && !rollback.great_rune_reset_pending
+        && !rollback.speed_reset_pending
+        && !rollback.mount_speed_reset_pending
+        && !rollback.sentry_remove_pending
+        && !rollback.light_remove_pending
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{hash_session, is_locomotion_anim_id, sanitize_time_multiplier};
-
-    #[test]
-    fn recognizes_only_locomotion_anim_ids() {
-        for id in [0, 2_000, 12_000, 18_500, 20_002_000] {
-            assert!(is_locomotion_anim_id(id), "expected locomotion for {id}");
-        }
-        for id in [-1, 20_000, 30_000, 41_000, 50_000, 60_000, 692_040_000] {
-            assert!(!is_locomotion_anim_id(id), "expected non-locomotion for {id}");
-        }
-    }
+    use super::{hash_session, sanitize_time_multiplier};
 
     #[test]
     fn hashes_sessions_non_zero_and_distinct() {

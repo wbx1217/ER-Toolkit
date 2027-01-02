@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use er_protocol::{
     ActionCommand, HookRequest, HookResponse, BlockWarpTarget, FeatureValue, ids,
 };
-use er_trainer_core::{NamedPipeTransport, NoopSaveAdapter, TrainerService, TrainerTransport};
+use er_trainer_core::{NamedPipeTransport, TrainerService, TrainerTransport};
 
 fn pass(label: &str, detail: &str) {
     println!("[PASS] {label}: {detail}");
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
             "cannot open named pipe; start the game via me3 or run fake_hook first",
         );
     }
-    let service = TrainerService::new(transport, NoopSaveAdapter);
+    let service = TrainerService::new(transport);
 
     if std::env::args().any(|a| a == "--dump-bonfires") {
         match service.transport().send(HookRequest::DumpBonfires) {

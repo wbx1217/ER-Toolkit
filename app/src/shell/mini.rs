@@ -1,3 +1,4 @@
+use crate::shell::type_scale;
 use er_protocol::{ActionCommand, FeatureId, ids};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder;
@@ -6,7 +7,10 @@ use gpui_kit::*;
 use crate::win32;
 
 use super::AppShell;
-use super::ui::{Palette, action_btn, icon, is_valid_pos, seg_item, segmented_shell, warp_to_saved_slot};
+use super::ui::{
+    Palette, action_btn, icon, is_valid_pos, menu_surface, notice_bar, seg_item, segmented_shell,
+    warp_to_saved_slot,
+};
 
 pub(super) const MINI_WIDTH: f32 = 306.0;
 pub(super) const MINI_TOP_H: f32 = 24.0;
@@ -15,9 +19,30 @@ pub(super) const MINI_SPEED_H: f32 = 28.0;
 pub(super) const MINI_DAMAGE_H: f32 = 28.0;
 pub(super) const MINI_SLOTS_H: f32 = 28.0;
 pub(super) const MINI_EDGE_MARGIN: f32 = 16.0;
+pub(super) const MINI_OPACITY_OPTIONS: [u8; 7] = [100, 90, 80, 70, 60, 50, 40];
 
 pub(super) fn opacity_to_alpha(pct: u8) -> u8 {
     ((pct.clamp(40, 100) as u16 * 255) / 100) as u8
+}
+
+pub(super) fn mini_opacity_option_index(pct: u8) -> usize {
+    MINI_OPACITY_OPTIONS
+        .iter()
+        .position(|value| *value == pct)
+        .unwrap_or(0)
+}
+
+pub(super) fn mini_opacity_next_index(current: usize, key: &str, shift: bool) -> Option<usize> {
+    let len = MINI_OPACITY_OPTIONS.len();
+    match key {
+        "tab" if shift => Some((current + len - 1) % len),
+        "tab" => Some((current + 1) % len),
+        "up" | "left" => Some((current + len - 1) % len),
+        "down" | "right" => Some((current + 1) % len),
+        "home" => Some(0),
+        "end" => Some(len - 1),
+        _ => None,
+    }
 }
 
 /// Exact dynamic size formula from UI v3 spec:
@@ -39,17 +64,27 @@ pub fn mini_window_size(
 }
 
 impl AppShell {
+    pub(super) fn select_mini_opacity(&mut self, pct: u8, cx: &mut Context<Self>) {
+        self.mini_opacity = pct.clamp(40, 100);
+        self.mini_opacity_menu_open = false;
+        let hwnd = self.ensure_hwnd();
+        win32::set_window_opacity(hwnd, opacity_to_alpha(self.mini_opacity));
+        self.persist_config();
+        cx.notify();
+    }
+
     /// Borderless Always-On-Top 3-column ultra-compact Mini Mode.
     /// Strictly mirrors the main window theme; active chips use background color only (zero border).
     pub(super) fn render_mini(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.snap.telemetry;
         let connected = self.snap.connected;
         let in_world = connected && t.in_world;
-        let is_on = |id: FeatureId| connected && t.active_toggles.contains(&id);
-        let can = |id: FeatureId| in_world && self.snap.is_feature_available(id);
+        let is_on = |id: FeatureId| t.active_toggles.contains(&id);
+        let can = |id: FeatureId| !in_world || self.snap.is_feature_available(id);
 
         let opacity_trigger = div()
             .id("mini-op-trigger")
+            .track_focus(&self.mini_opacity_trigger_focus)
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -67,24 +102,32 @@ impl AppShell {
             } else {
                 p.border
             })
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(type_scale::META))
+            .font_weight(FontWeight::NORMAL)
             .text_color(if self.mini_opacity < 100 {
                 p.accent
             } else {
                 p.text
             })
             .hover(|s| s.bg(p.surface).border_color(p.border_strong))
+            .focus(|s| s.bg(p.surface).border_color(p.accent))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.mini_opacity_menu_open = !this.mini_opacity_menu_open;
+            .on_click(cx.listener(|this, _, window, cx| {
+                let opening = !this.mini_opacity_menu_open;
+                this.mini_opacity_menu_open = opening;
+                let focus = if opening {
+                    let index = mini_opacity_option_index(this.mini_opacity);
+                    this.mini_opacity_option_focus[index].clone()
+                } else {
+                    this.mini_opacity_trigger_focus.clone()
+                };
+                window.focus(&focus, cx);
                 cx.notify();
             }))
             .child(format!("{}%", self.mini_opacity))
             .child(icon(IconName::ChevronDown, 10.0, p.muted));
 
         let drag_hwnd_bar = self.ensure_hwnd();
-        let drag_hwnd_btn = drag_hwnd_bar;
         let top_bar = div()
             .id("mini-drag-bar")
             .flex_shrink_0()
@@ -111,35 +154,42 @@ impl AppShell {
                     }))
                     .child(opacity_trigger),
             )
+            .when_some(self.snap.last_notice.clone(), |d, notice| {
+                let client = self.client.clone();
+                let full = notice.clone();
+                d.child(div().id("mini-notice").mx_1().flex_1().min_w_0()
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    })
+                    .child(notice_bar("mini-notice-dismiss", notice, p, move |_, _| {
+                        client.dismiss_notice();
+                    }).h(px(22.)).px_1().py_0().gap_1().rounded_sm()))
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(1.0))
-                    .child(
-                        div()
-                            .id("mini-move-btn")
-                            .size(px(19.0))
-                            .rounded_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_grab()
-                            .hover(|s| s.bg(p.surface_active))
-                            .tooltip(|w, cx| {
-                                super::ui::two_line_tooltip(
-                                    "按住拖动迷你窗".into(),
-                                    "松开即可停靠在当前位置".into(),
-                                    w,
-                                    cx,
-                                )
-                            })
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                win32::start_window_drag(drag_hwnd_btn);
-                            })
-                            .child(icon(IconName::Move, 11.5, p.text_secondary)),
-                    )
+                    .when(self.mini_show_quick_save, |d| {
+                        d.child(
+                            div()
+                                .id("mini-quick-save-btn")
+                                .size(px(19.0))
+                                .rounded_sm()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(|s| s.bg(p.surface_active))
+                                .tooltip(|w, cx| {
+                                    super::ui::simple_tooltip("快捷保存当前存档", w, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.trigger_save_current(false, cx);
+                                }))
+                                .child(icon(IconName::Save, 11.5, p.text_secondary)),
+                        )
+                    })
                     .child(
                         div()
                             .id("mini-cfg-btn")
@@ -225,7 +275,7 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_xs()
+                    .text_size(px(type_scale::META))
                     .text_color(p.muted)
                     .child("点击右上角齿轮添加快捷开关"),
             );
@@ -265,27 +315,19 @@ impl AppShell {
                             } else {
                                 rgba(0x00000000).into()
                             })
+                            .child(div().flex_shrink_0().size(px(6.0)).rounded_full().bg(
+                                if is_lit {
+                                    p.green
+                                } else if enabled {
+                                    p.border_strong
+                                } else {
+                                    p.track
+                                },
+                            ))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .size(px(6.0))
-                                    .rounded_full()
-                                    .bg(if is_lit {
-                                        p.green
-                                    } else if enabled {
-                                        p.border_strong
-                                    } else {
-                                        p.track
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(if is_lit {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
+                                    .text_size(px(type_scale::META))
+                                    .font_weight(FontWeight::NORMAL)
                                     .text_color(if is_lit {
                                         p.text
                                     } else if enabled {
@@ -375,7 +417,12 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().text_color(p.text_secondary).child("移速"))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::META))
+                            .text_color(p.text_secondary)
+                            .child("速度"),
+                    )
                     .child(spd_seg),
             );
         }
@@ -408,7 +455,12 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().text_color(p.text_secondary).child("伤害"))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::META))
+                            .text_color(p.text_secondary)
+                            .child("伤害"),
+                    )
                     .child(dmg_seg),
             );
         }
@@ -444,7 +496,7 @@ impl AppShell {
                         if let Some(saved) = slot {
                             warp_to_saved_slot(&c_warp, saved, idx);
                         } else if !is_valid_pos(cur_pos) {
-                            c_warp.show_toast("当前坐标尚未就绪");
+            c_warp.show_info_toast("当前坐标尚未就绪");
                         } else {
                             ent.update(cx, |this, cx| {
                                 this.trainer_view.saved_slots[idx] = Some((cur_pos, cur_block));
@@ -461,7 +513,7 @@ impl AppShell {
                 "mini-reset",
                 None,
                 "还原",
-                connected,
+                super::count_active_mods(&self.snap) > 0,
                 p,
                 move |_| {
                     c_reset.run_action_with_toast(ActionCommand::RollbackAll, "已还原全部修改");
@@ -471,62 +523,42 @@ impl AppShell {
         }
 
         if self.mini_opacity_menu_open {
-            let mut menu = div()
+            let mut menu = menu_surface(p)
                 .id("mini-op-menu")
                 .absolute()
                 .top(px(24.0))
                 .left(px(6.0))
                 .right(px(6.0))
-                .p(px(1.0))
-                .gap(px(2.0))
-                .rounded_md()
-                .bg(p.popover)
-                .border_1()
-                .border_color(p.border_strong)
-                .shadow_md()
                 .flex()
                 .items_center()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-            for pct in [100u8, 90, 80, 70, 60, 50, 40] {
+            for (index, pct) in MINI_OPACITY_OPTIONS.iter().copied().enumerate() {
                 let selected = self.mini_opacity == pct;
                 let opt = div()
                     .id(("mini-op-opt", pct as usize))
+                    .track_focus(&self.mini_opacity_option_focus[index])
                     .flex_1()
-                    .h(px(20.0))
-                    .rounded_sm()
+                    .h(px(28.0))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgba(0x00000000))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_xs()
-                    .font_weight(if selected {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
+                    .text_size(px(type_scale::META))
+                    .font_weight(FontWeight::NORMAL)
                     .bg(if selected {
                         p.active_cell_bg
                     } else {
                         rgba(0x00000000).into()
                     })
-                    .text_color(if selected {
-                        p.accent
-                    } else {
-                        p.text_secondary
-                    })
-                    .hover(|s| {
-                        s.bg(if selected {
-                            p.active_cell_hover
-                        } else {
-                            p.surface_hover
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.mini_opacity = pct;
-                        this.mini_opacity_menu_open = false;
-                        let hwnd = this.ensure_hwnd();
-                        win32::set_window_opacity(hwnd, opacity_to_alpha(pct));
-                        this.persist_config();
-                        cx.notify();
+                    .text_color(if selected { p.accent } else { p.text_secondary })
+                    .hover(|s| s.text_color(p.text))
+                    .focus_visible(|s| s.border_color(p.accent_ink))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_mini_opacity(pct, cx);
+                        let focus = this.mini_opacity_trigger_focus.clone();
+                        window.focus(&focus, cx);
                     }))
                     .child(format!("{pct}%"));
                 menu = menu.child(opt);
@@ -539,8 +571,10 @@ impl AppShell {
                     .occlude()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
+                        cx.listener(|this, _, window, cx| {
                             this.mini_opacity_menu_open = false;
+                            let focus = this.mini_opacity_trigger_focus.clone();
+                            window.focus(&focus, cx);
                             cx.notify();
                         }),
                     )
@@ -548,41 +582,7 @@ impl AppShell {
             );
         }
 
-        if let Some(notice) = self.snap.last_notice.clone() {
-            let c_dismiss = self.client.clone();
-            root = root.child(
-                div()
-                    .absolute()
-                    .top(px(26.0))
-                    .left(px(6.0))
-                    .right(px(6.0))
-                    .px_2()
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .bg(p.danger_soft)
-                    .border_1()
-                    .border_color(p.danger_border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(p.red)
-                    .child(div().flex_1().min_w_0().truncate().child(notice))
-                    .child(
-                        div()
-                            .id("mini-notice-dismiss")
-                            .flex_shrink_0()
-                            .on_click(move |_, _, cx| {
-                                c_dismiss.dismiss_notice();
-                                cx.refresh_windows();
-                            })
-                            .child(icon(IconName::X, 11.0, p.red)),
-                    ),
-            );
-        }
-
-        if let Some(toast) = self.toast_overlay(p) {
+        if let Some(toast) = self.toast_overlay(p, cx) {
             root = root.child(toast);
         }
         root
@@ -591,7 +591,10 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::mini_window_size;
+    use super::{
+        MINI_OPACITY_OPTIONS, mini_opacity_next_index, mini_opacity_option_index,
+        mini_window_size,
+    };
 
     #[test]
     fn dynamic_mini_size_matches_v3_spec_formula() {
@@ -600,5 +603,22 @@ mod tests {
         assert_eq!(mini_window_size(12, true, true, true), (306.0, 206.0));
         assert_eq!(mini_window_size(15, true, true, true), (306.0, 230.0));
         assert_eq!(mini_window_size(22, true, true, true), (306.0, 302.0));
+    }
+
+    #[test]
+    fn mini_opacity_menu_keyboard_order_wraps_and_commits() {
+        assert_eq!(MINI_OPACITY_OPTIONS, [100, 90, 80, 70, 60, 50, 40]);
+        assert_eq!(mini_opacity_option_index(100), 0);
+        assert_eq!(mini_opacity_option_index(40), 6);
+        assert_eq!(mini_opacity_option_index(75), 0);
+        assert_eq!(mini_opacity_next_index(0, "up", false), Some(6));
+        assert_eq!(mini_opacity_next_index(0, "left", false), Some(6));
+        assert_eq!(mini_opacity_next_index(6, "down", false), Some(0));
+        assert_eq!(mini_opacity_next_index(6, "right", false), Some(0));
+        assert_eq!(mini_opacity_next_index(0, "tab", false), Some(1));
+        assert_eq!(mini_opacity_next_index(0, "tab", true), Some(6));
+        assert_eq!(mini_opacity_next_index(4, "home", false), Some(0));
+        assert_eq!(mini_opacity_next_index(2, "end", false), Some(6));
+        assert_eq!(mini_opacity_next_index(2, "enter", false), None);
     }
 }

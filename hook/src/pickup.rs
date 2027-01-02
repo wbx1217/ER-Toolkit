@@ -219,17 +219,21 @@ pub(crate) fn install_hook(rollback: &mut RollbackManager) -> Result<(), String>
 
 pub(crate) fn uninstall_hook(rollback: &mut RollbackManager) {
     AUTO_PICKUP_ACTIVE.store(false, Ordering::Release);
-    if let Some(entry) = rollback.orig_pickup_hook.take() {
-        let _ = unsafe { patch::patch_code_bytes(entry, &ORIG_EXEC_AB_PROLOGUE) };
+    if rollback.orig_pickup_hook.is_some()
+        && crate::rollback::restore_original(&mut rollback.orig_pickup_hook, |entry| unsafe {
+            patch::patch_code_bytes(entry, &ORIG_EXEC_AB_PROLOGUE)
+        })
+    {
         log_line("auto pickup hook uninstalled");
     }
 }
 
 pub(crate) fn sync_ranges(rollback: &mut RollbackManager) -> bool {
+    rollback.pickup_ranges_restore_pending = true;
     let Ok(repo) = (unsafe { SoloParamRepository::instance_mut() }) else {
         return false;
     };
-    if rollback.orig_pickup_ranges.is_empty() {
+    if rollback.orig_pickup_ranges.is_empty() && rollback.auto_pickup_active {
         // Capture only MATERIAL_IDS + ENEMY_DROP_IDS so world items and lost runes stay untouched at 1x.
         let mut captured = Vec::with_capacity(MATERIAL_IDS.len() + ENEMY_DROP_IDS.len());
         for &id in MATERIAL_IDS.iter().chain(ENEMY_DROP_IDS.iter()) {
@@ -241,43 +245,67 @@ pub(crate) fn sync_ranges(rollback: &mut RollbackManager) -> bool {
             "auto pickup captured {} ActionButtonParam rows",
             captured.len()
         ));
+        if captured.is_empty() {
+            return false;
+        }
         rollback.orig_pickup_ranges = captured;
     }
 
-    for &(id, orig_r, orig_h, orig_bho) in &rollback.orig_pickup_ranges {
-        let scale = if should_scale_range(
-            rollback.auto_pickup_active,
-            rollback.auto_pickup_mask,
-            rollback.auto_pickup_skip_mine_stones,
-            id,
-        ) {
-            rollback.auto_pickup_range
-        } else {
-            1.0
-        };
-        if let Some(row) = repo.get_mut::<ActionButtonParam>(id) {
-            row.set_radius(orig_r * scale);
-            row.set_height(orig_h * scale);
-            row.set_base_height_offset(orig_bho * scale);
-        }
-    }
-    rollback.pickup_ranges_restore_pending = false;
-    true
+    let mut complete = true;
+    rollback
+        .orig_pickup_ranges
+        .retain(|&(id, orig_r, orig_h, orig_bho)| {
+            let scale = if should_scale_range(
+                rollback.auto_pickup_active,
+                rollback.auto_pickup_mask,
+                rollback.auto_pickup_skip_mine_stones,
+                id,
+            ) {
+                rollback.auto_pickup_range
+            } else {
+                1.0
+            };
+            if let Some(row) = repo.get_mut::<ActionButtonParam>(id) {
+                row.set_radius(orig_r * scale);
+                row.set_height(orig_h * scale);
+                row.set_base_height_offset(orig_bho * scale);
+                rollback.auto_pickup_active
+            } else {
+                complete = false;
+                true
+            }
+        });
+    rollback.pickup_ranges_restore_pending = !complete;
+    complete
 }
 
 pub(crate) fn set_enabled(enabled: bool, rollback: &mut RollbackManager) -> Result<(), String> {
     if enabled {
+        if rollback.pickup_ranges_restore_pending && !sync_ranges(rollback) {
+            return Err("拾取范围正在恢复，请稍后重试".into());
+        }
         install_hook(rollback)?;
         rollback.auto_pickup_active = true;
-        AUTO_PICKUP_MASK.store(rollback.auto_pickup_mask & pickup_mask::ALL, Ordering::Release);
+        AUTO_PICKUP_MASK.store(
+            rollback.auto_pickup_mask & pickup_mask::ALL,
+            Ordering::Release,
+        );
         AUTO_PICKUP_SKIP_MINE.store(rollback.auto_pickup_skip_mine_stones, Ordering::Release);
         AUTO_PICKUP_ACTIVE.store(true, Ordering::Release);
-        let _ = sync_ranges(rollback);
+        if !sync_ranges(rollback) {
+            rollback.auto_pickup_active = false;
+            uninstall_hook(rollback);
+            sync_ranges(rollback);
+            return Err("暂时无法设置拾取范围，请稍后重试".into());
+        }
     } else {
         rollback.auto_pickup_active = false;
         uninstall_hook(rollback);
         if !rollback.orig_pickup_ranges.is_empty() && !sync_ranges(rollback) {
             rollback.pickup_ranges_restore_pending = true;
+        }
+        if rollback.orig_pickup_hook.is_some() || rollback.pickup_ranges_restore_pending {
+            return Err("自动拾取未还原，请重试".into());
         }
     }
     Ok(())
@@ -374,11 +402,26 @@ mod tests {
         assert_eq!(decide_pickup(true, def, false, 1000), 0);
 
         // Individual category bits.
-        assert_eq!(decide_pickup(true, pickup_mask::ENEMY_DROPS, false, 4100), 1);
-        assert_eq!(decide_pickup(true, pickup_mask::ENEMY_DROPS, false, 4000), 0);
-        assert_eq!(decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4000), 1);
-        assert_eq!(decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4250), 1);
-        assert_eq!(decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4100), 0);
+        assert_eq!(
+            decide_pickup(true, pickup_mask::ENEMY_DROPS, false, 4100),
+            1
+        );
+        assert_eq!(
+            decide_pickup(true, pickup_mask::ENEMY_DROPS, false, 4000),
+            0
+        );
+        assert_eq!(
+            decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4000),
+            1
+        );
+        assert_eq!(
+            decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4250),
+            1
+        );
+        assert_eq!(
+            decide_pickup(true, pickup_mask::WORLD_ITEMS, false, 4100),
+            0
+        );
         assert_eq!(decide_pickup(true, pickup_mask::LOST_RUNES, false, 1000), 1);
         assert_eq!(decide_pickup(true, pickup_mask::LOST_RUNES, false, 7810), 0);
 
@@ -394,7 +437,12 @@ mod tests {
         assert!(should_scale_range(true, pickup_mask::ALL, true, 7810));
         assert!(should_scale_range(true, pickup_mask::ALL, true, 207810));
         assert!(should_scale_range(true, pickup_mask::ALL, true, 4100));
-        assert!(!should_scale_range(true, pickup_mask::MATERIALS, false, 4100));
+        assert!(!should_scale_range(
+            true,
+            pickup_mask::MATERIALS,
+            false,
+            4100
+        ));
         assert!(!should_scale_range(true, pickup_mask::ALL, false, 4000));
         assert!(!should_scale_range(true, pickup_mask::ALL, false, 4250));
         assert!(!should_scale_range(true, pickup_mask::ALL, false, 1000));

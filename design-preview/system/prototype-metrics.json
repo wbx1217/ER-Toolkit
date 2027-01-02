@@ -1,0 +1,1766 @@
+[
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 455,
+    "scrollHeight": 710,
+    "scrollDepth": 255,
+    "scrollRatio": 1.56,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 455,
+    "scrollHeight": 710,
+    "scrollDepth": 255,
+    "scrollRatio": 1.56,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 2,
+    "totalRows": 12,
+    "scrollClient": 434,
+    "scrollHeight": 1027,
+    "scrollDepth": 593,
+    "scrollRatio": 2.37,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 2,
+    "totalRows": 12,
+    "scrollClient": 434,
+    "scrollHeight": 1027,
+    "scrollDepth": 593,
+    "scrollRatio": 2.37,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 455,
+    "scrollHeight": 710,
+    "scrollDepth": 255,
+    "scrollRatio": 1.56,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 455,
+    "scrollHeight": 710,
+    "scrollDepth": 255,
+    "scrollRatio": 1.56,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 10,
+    "totalRows": 12,
+    "scrollClient": 592,
+    "scrollHeight": 720,
+    "scrollDepth": 128,
+    "scrollRatio": 1.22,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 10,
+    "totalRows": 12,
+    "scrollClient": 592,
+    "scrollHeight": 720,
+    "scrollDepth": 128,
+    "scrollRatio": 1.22,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 447,
+    "scrollHeight": 720,
+    "scrollDepth": 273,
+    "scrollRatio": 1.61,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 447,
+    "scrollHeight": 720,
+    "scrollDepth": 273,
+    "scrollRatio": 1.61,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 12,
+    "totalRows": 12,
+    "scrollClient": 792,
+    "scrollHeight": 792,
+    "scrollDepth": 0,
+    "scrollRatio": 1,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 12,
+    "totalRows": 12,
+    "scrollClient": 792,
+    "scrollHeight": 792,
+    "scrollDepth": 0,
+    "scrollRatio": 1,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 9,
+    "totalRows": 12,
+    "scrollClient": 549,
+    "scrollHeight": 712,
+    "scrollDepth": 163,
+    "scrollRatio": 1.3,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "mainW": 872,
+    "settingsVisibleRows": 9,
+    "totalRows": 12,
+    "scrollClient": 549,
+    "scrollHeight": 712,
+    "scrollDepth": 163,
+    "scrollRatio": 1.3,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 449,
+    "scrollHeight": 712,
+    "scrollDepth": 263,
+    "scrollRatio": 1.59,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "mainW": 588,
+    "settingsVisibleRows": 7,
+    "totalRows": 12,
+    "scrollClient": 449,
+    "scrollHeight": 712,
+    "scrollDepth": 263,
+    "scrollRatio": 1.59,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 12,
+    "totalRows": 12,
+    "scrollClient": 749,
+    "scrollHeight": 749,
+    "scrollDepth": 0,
+    "scrollRatio": 1,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "settings",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "mainW": 1252,
+    "settingsVisibleRows": 12,
+    "totalRows": 12,
+    "scrollClient": 749,
+    "scrollHeight": 749,
+    "scrollDepth": 0,
+    "scrollRatio": 1,
+    "clicksToChangeRetention": 4,
+    "focusOrder": [
+      "关闭设置",
+      "通用",
+      "修改器",
+      "快捷键",
+      "存档",
+      "更改目录",
+      "开始清理",
+      "查看卷宗"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 14,
+    "totalRows": 22,
+    "bodyClient": 510,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.48,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 14,
+    "totalRows": 22,
+    "bodyClient": 510,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.48,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 11,
+    "totalRows": 22,
+    "bodyClient": 410,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.84,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 11,
+    "totalRows": 22,
+    "bodyClient": 410,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.84,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 20,
+    "totalRows": 22,
+    "bodyClient": 710,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.06,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 20,
+    "totalRows": 22,
+    "bodyClient": 710,
+    "bodyScrollHeight": 756,
+    "bodyScrollRatio": 1.06,
+    "btnHeight": 30,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 11,
+    "totalRows": 22,
+    "bodyClient": 500,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 1.87,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 11,
+    "totalRows": 22,
+    "bodyClient": 500,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 1.87,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 8,
+    "totalRows": 22,
+    "bodyClient": 400,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 2.34,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 8,
+    "totalRows": 22,
+    "bodyClient": 400,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 2.34,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 16,
+    "totalRows": 22,
+    "bodyClient": 700,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 1.34,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 16,
+    "totalRows": 22,
+    "bodyClient": 700,
+    "bodyScrollHeight": 936,
+    "bodyScrollRatio": 1.34,
+    "btnHeight": 32,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 9,
+    "totalRows": 22,
+    "bodyClient": 482,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 2.32,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "cardHeight": 604,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 9,
+    "totalRows": 22,
+    "bodyClient": 482,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 2.32,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 6,
+    "totalRows": 22,
+    "bodyClient": 382,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 2.93,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "cardHeight": 504,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 6,
+    "totalRows": 22,
+    "bodyClient": 382,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 2.93,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 13,
+    "totalRows": 22,
+    "bodyClient": 682,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 1.64,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "modal",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "cardHeight": 804,
+    "cardTop": 48,
+    "footerFullyVisible": true,
+    "formVisibleRows": 13,
+    "totalRows": 22,
+    "bodyClient": 682,
+    "bodyScrollHeight": 1120,
+    "bodyScrollRatio": 1.64,
+    "btnHeight": 34,
+    "focusOrder": [
+      "关闭弹窗",
+      "精简 6",
+      "推荐 12",
+      "全功能 15",
+      "取消",
+      "完成"
+    ],
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 9,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 9,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "1",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 34,
+    "firstCardTop": 114,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 10,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 10,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "2",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 56,
+    "pageToolbarH": 0,
+    "firstCardTop": 70,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 1,
+      "reset": 1
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1060,
+      "h": 700
+    },
+    "sidebarW": 188,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 11,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 760,
+      "h": 600
+    },
+    "sidebarW": 172,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 11,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "dark",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 15.48,
+      "textOnSurface": 14.53,
+      "secondaryOnSurface": 8.24,
+      "mutedOnSurface": 4.74,
+      "accentInkOnSurface": 8.88,
+      "primaryText": 7.65
+    }
+  },
+  {
+    "mode": "top",
+    "variant": "3",
+    "theme": "light",
+    "window": {
+      "w": 1440,
+      "h": 900
+    },
+    "sidebarW": 188,
+    "topbarH": 48,
+    "pageToolbarH": 0,
+    "firstCardTop": 62,
+    "visibleRows": 15,
+    "totalRows": 15,
+    "topbarOverflow": false,
+    "contentOverflowX": false,
+    "clicks": {
+      "filter": 2,
+      "reset": 2
+    },
+    "contrast": {
+      "textOnBg": 13.31,
+      "textOnSurface": 14.52,
+      "secondaryOnSurface": 8.2,
+      "mutedOnSurface": 6.06,
+      "accentInkOnSurface": 4.94,
+      "primaryText": 7.97
+    }
+  }
+]

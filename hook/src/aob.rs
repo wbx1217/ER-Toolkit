@@ -23,6 +23,13 @@ pub(crate) struct ResolvedAddresses {
     pub damage_apply: usize,
     pub damage_manager: usize,
     pub parry_eval: usize,
+    pub fall_check: usize,
+    pub set_asset_enable_1: usize,
+    pub set_asset_enable_2: usize,
+    pub item_lot_roll: usize,
+    pub is_item_lot_empty_ret: usize,
+    pub award_item_lot_fn: usize,
+    pub direct_item_lot_fn: usize,
 }
 
 static RESOLVED: OnceLock<Option<ResolvedAddresses>> = OnceLock::new();
@@ -116,6 +123,35 @@ fn resolve_relative_addr(
         .checked_add(instr_len)?
         .checked_add_signed(disp as isize)?
         .checked_add_signed(adjust)
+}
+
+fn follow_jmp_thunk(code: &[u8], addr: usize) -> Option<usize> {
+    if code.len() < 5 || code[0] != 0xE9 {
+        return Some(addr);
+    }
+    let disp = i32::from_le_bytes([code[1], code[2], code[3], code[4]]);
+    resolve_relative_addr(addr, disp, 5, 0)
+}
+
+fn find_call_return_addr(code: &[u8], base_addr: usize, target: usize) -> Option<usize> {
+    if code.len() < 5 || target == 0 {
+        return None;
+    }
+    for off in 0..=code.len() - 5 {
+        if code[off] == 0xE8 {
+            let disp = i32::from_le_bytes([
+                code[off + 1],
+                code[off + 2],
+                code[off + 3],
+                code[off + 4],
+            ]);
+            let call_addr = base_addr.checked_add(off)?;
+            if resolve_relative_addr(call_addr, disp, 5, 0) == Some(target) {
+                return call_addr.checked_add(5);
+            }
+        }
+    }
+    None
 }
 
 fn resolve_pattern(module_base: usize, text_va: usize, text: &[u8], spec: &PatternSpec) -> usize {
@@ -341,7 +377,134 @@ pub(crate) fn addresses() -> Option<&'static ResolvedAddresses> {
                 mode: AddrMode::Absolute,
             });
 
+            let fall_check = r(PatternSpec {
+                name: "LandingDamageCheck",
+                bytes: crate::fall::PATTERN,
+                mask: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                instr_offset: 19,
+                mode: AddrMode::Absolute,
+            });
+            let set_asset_enable_pat: &[u8] = &[
+                0x44, 0x38, 0x73, 0x04, 0x0F, 0x95, 0xC3, 0x8B, 0x7D, 0x77, 0x8B, 0xC7, 0x83, 0xFF,
+                0xFF, 0x41, 0x0F, 0x44, 0xC6, 0x89, 0x45, 0x77, 0x0F, 0xB6, 0xD3, 0x48, 0x8D, 0x4D,
+                0x77, 0xE8, 0, 0, 0, 0, 0x8B, 0xC7, 0x83, 0xFF, 0xFF, 0x41, 0x0F, 0x44, 0xC6, 0x89,
+                0x45, 0x77, 0x0F, 0xB6, 0xD3, 0x48, 0x8D, 0x4D, 0x77, 0xE8, 0, 0, 0, 0,
+            ];
+            let set_asset_enable_mask =
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxxxxxxxxxxxxxxxxxxx????";
+            let set_asset_enable_1 = r(PatternSpec {
+                name: "SetAssetEnable1",
+                bytes: set_asset_enable_pat,
+                mask: set_asset_enable_mask,
+                instr_offset: 29,
+                mode: AddrMode::Relative {
+                    disp_offset: 1,
+                    instr_len: 5,
+                    adjust: 0,
+                },
+            });
+            let set_asset_enable_2 = r(PatternSpec {
+                name: "SetAssetEnable2",
+                bytes: set_asset_enable_pat,
+                mask: set_asset_enable_mask,
+                instr_offset: 53,
+                mode: AddrMode::Relative {
+                    disp_offset: 1,
+                    instr_len: 5,
+                    adjust: 0,
+                },
+            });
+            let item_lot_roll = r(PatternSpec {
+                name: "ItemLotRoll",
+                bytes: &[
+                    0x48, 0x83, 0xEC, 0x28, 0x80, 0x3D, 0, 0, 0, 0, 0x00, 0x49, 0x8B, 0xC1, 0x74,
+                    0x17, 0x45, 0x84, 0xC0, 0x74, 0x12, 0x44, 0x8B, 0x4C, 0x24, 0x50, 0x4C, 0x8B,
+                    0xC0, 0xE8,
+                ],
+                mask: "xxxxxx????xxxxxxxxxxxxxxxxxxxx",
+                instr_offset: 0,
+                mode: AddrMode::Absolute,
+            });
+            let is_item_lot_empty_fn = r(PatternSpec {
+                name: "IsItemLotEmpty",
+                bytes: &[
+                    0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0x41, 0xB0, 0x01, 0x8B, 0x53, 0x54, 0xE8, 0, 0,
+                    0, 0, 0x84, 0xC0,
+                ],
+                mask: "xxx????xxxxxxx????xx",
+                instr_offset: 13,
+                mode: AddrMode::Relative {
+                    disp_offset: 1,
+                    instr_len: 5,
+                    adjust: 0,
+                },
+            });
+            let is_item_lot_empty_ret = if is_item_lot_empty_fn != 0 && item_lot_roll != 0 {
+                let code =
+                    unsafe { std::slice::from_raw_parts(is_item_lot_empty_fn as *const u8, 0x120) };
+                let ret =
+                    find_call_return_addr(code, is_item_lot_empty_fn, item_lot_roll).unwrap_or(0);
+                if ret != 0 {
+                    log_line(&format!(
+                        "aob IsItemLotEmptyRet: RVA=0x{:X}",
+                        ret.wrapping_sub(module_base)
+                    ));
+                } else {
+                    log_line("aob IsItemLotEmptyRet: call not found (disabled)");
+                }
+                ret
+            } else {
+                0
+            };
+            let award_thunk = r(PatternSpec {
+                name: "AwardItemLotThunk",
+                bytes: &[
+                    0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0x41, 0xB9, 0x02, 0x00, 0x00, 0x00, 0x45, 0x8D,
+                    0x41, 0x02, 0x8B, 0xD3, 0xE8, 0, 0, 0, 0,
+                ],
+                mask: "xxx????xxxxxxxxxxxxx????",
+                instr_offset: 19,
+                mode: AddrMode::Relative {
+                    disp_offset: 1,
+                    instr_len: 5,
+                    adjust: 0,
+                },
+            });
+            let award_item_lot_fn = if award_thunk != 0 {
+                let code = unsafe { std::slice::from_raw_parts(award_thunk as *const u8, 5) };
+                let dest = follow_jmp_thunk(code, award_thunk).unwrap_or(0);
+                if dest != 0 {
+                    log_line(&format!(
+                        "aob AwardItemLotFn: RVA=0x{:X}",
+                        dest.wrapping_sub(module_base)
+                    ));
+                }
+                dest
+            } else {
+                0
+            };
+            let direct_item_lot_fn = r(PatternSpec {
+                name: "DirectItemLotFn",
+                bytes: &[
+                    0x48, 0x8B, 0xC4, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                    0x57, 0x48, 0x8D, 0xA8, 0x18, 0xFF, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xB0, 0x01,
+                    0x00, 0x00, 0x48, 0xC7, 0x44, 0x24, 0x58, 0xFE, 0xFF, 0xFF, 0xFF, 0x48, 0x89,
+                    0x58, 0x20, 0x0F, 0x29, 0x70, 0xB8, 0x48, 0x8B, 0x05, 0, 0, 0, 0, 0x48, 0x33,
+                    0xC4, 0x48, 0x89, 0x85, 0x90, 0x00, 0x00, 0x00, 0x4D, 0x8B, 0xF8, 0x44, 0x8B,
+                    0xF2, 0x48, 0x8B, 0xF1, 0x4C, 0x8B, 0xA5, 0x18, 0x01, 0x00, 0x00, 0x45, 0x33,
+                ],
+                mask: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                instr_offset: 0,
+                mode: AddrMode::Absolute,
+            });
             Some(ResolvedAddresses {
+                fall_check,
+                set_asset_enable_1,
+                set_asset_enable_2,
+                item_lot_roll,
+                is_item_lot_empty_ret,
+                award_item_lot_fn,
+                direct_item_lot_fn,
                 module_base,
                 world_chr_man_static,
                 warp_to_block,
@@ -411,6 +574,36 @@ mod tests {
         assert_eq!(
             resolve_relative_addr(instr_addr, disp, 7, -1),
             Some(0x1_43D7_4050)
+        );
+    }
+
+    #[test]
+    fn follows_jmp_thunk_and_finds_call_return_addr() {
+        let thunk_addr = 0x1_4055_DC70usize;
+        let dest = 0x1_4056_4170usize;
+        let disp = (dest as isize - (thunk_addr + 5) as isize) as i32;
+        let mut thunk = [0xE9u8, 0, 0, 0, 0];
+        thunk[1..5].copy_from_slice(&disp.to_le_bytes());
+        assert_eq!(super::follow_jmp_thunk(&thunk, thunk_addr), Some(dest));
+        assert_eq!(
+            super::follow_jmp_thunk(&[0x48, 0x83, 0xEC, 0x28, 0x90], thunk_addr),
+            Some(thunk_addr)
+        );
+
+        let fn_addr = 0x1_4055_BD50usize;
+        let target = 0x1_4055_8580usize;
+        let mut body = [0x90u8; 16];
+        let call_addr = fn_addr + 6;
+        let call_disp = (target as isize - (call_addr + 5) as isize) as i32;
+        body[6] = 0xE8;
+        body[7..11].copy_from_slice(&call_disp.to_le_bytes());
+        assert_eq!(
+            super::find_call_return_addr(&body, fn_addr, target),
+            Some(call_addr + 5)
+        );
+        assert_eq!(
+            super::find_call_return_addr(&body, fn_addr, target + 0x10),
+            None
         );
     }
 }

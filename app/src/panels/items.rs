@@ -1,7 +1,9 @@
+use crate::shell::type_scale;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use er_protocol::ActionCommand;
+use er_trainer_core::items::INFUSIONS;
 use er_trainer_core::{ItemCategory, WeaponType};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::collapsible::Collapsible;
@@ -11,9 +13,20 @@ use gpui_kit::*;
 use crate::catalog::SharedCatalogs;
 use crate::ipc::{ClientSnapshot, TrainerClient};
 use crate::shell::{
-    MAX_VISIBLE_ROWS, Palette, action_btn, fav_star_btn, icon, seg_item, segmented_shell, tab_pill,
-    table_card_shell,
+    MAX_VISIBLE_ROWS, Palette, empty_state, fav_star_btn, icon, row_action_btn, seg_item_focus,
+    seg_tab_focus, segmented_shell, table_card_shell,
 };
+
+pub struct ItemFocusHandles<'a> {
+    pub category: &'a [FocusHandle; 12],
+    pub weapon_type: &'a FocusHandle,
+    pub weapon_clear: &'a FocusHandle,
+    pub weapon_chips: &'a [FocusHandle],
+    pub upgrade: &'a [FocusHandle; 3],
+    pub infusion_trigger: &'a FocusHandle,
+    pub infusion: &'a [FocusHandle; 13],
+    pub quantity: &'a [FocusHandle; 3],
+}
 
 pub struct ItemViewState {
     pub category: Option<ItemCategory>,
@@ -94,27 +107,16 @@ impl ItemViewState {
             .collect();
 
         let favs = &self.favorites;
-        indices.sort_by_key(|&idx| !favs.contains(&all[idx].id));
+        indices.sort_by_key(|&idx| {
+            let item = &all[idx];
+            let exact = !q.is_empty() && (self.display_name(item.id, &item.name).eq_ignore_ascii_case(&q)
+                || item.name.eq_ignore_ascii_case(&q));
+            (!exact, !favs.contains(&item.id))
+        });
         self.cached_indices = indices;
         self.cache_ready = true;
     }
 }
-
-const INFUSIONS: [(u8, &str); 13] = [
-    (0, "普通"),
-    (1, "厚重"),
-    (2, "锋利"),
-    (3, "优质"),
-    (4, "火焰"),
-    (5, "焰术"),
-    (6, "雷电"),
-    (7, "神圣"),
-    (8, "魔力"),
-    (9, "寒冷"),
-    (10, "毒"),
-    (11, "血"),
-    (12, "神秘"),
-];
 
 const MIN_NAME_W: f32 = 140.0;
 
@@ -147,6 +149,7 @@ pub fn render(
     snap: &ClientSnapshot,
     view: &ItemViewState,
     client: &TrainerClient,
+    focus: &ItemFocusHandles<'_>,
     main_w: f32,
     p: Palette,
     on_update: impl Fn(ItemFilterUpdate, &mut App) + 'static + Clone,
@@ -162,36 +165,60 @@ pub fn render(
     let action_w = if wide { 84.0 } else { 76.0 };
     let min_table_w = MIN_NAME_W + cat_w + spec_w + action_w + 72.0;
 
-    // Tier 1: Category filter rail
-    let mut cat_row = div()
+    // Tier 1: Category filter rail (segmented tabs in a shared toolbar)
+    let cat_row_base = div()
         .w_full()
         .px(px(pad))
-        .pt_3()
-        .pb_2()
-        .flex()
-        .gap(px(3.0))
-        .flex_wrap()
-        .items_center();
+        .pt(px(14.0))
+        .pb(px(10.0))
+        .gap_2();
+    let mut cat_seg = segmented_shell(p).flex_wrap().items_center();
     {
         let cb = on_update.clone();
-        cat_row = cat_row.child(tab_pill(
+        cat_seg = cat_seg.child(seg_tab_focus(
             "it-cat-all",
             "全部",
             view.category.is_none(),
+            true,
             p,
+            &focus.category[0],
             move |cx| cb(ItemFilterUpdate::Category(None), cx),
         ));
     }
     for (idx, cat) in ItemCategory::ALL.into_iter().enumerate() {
         let cb = on_update.clone();
-        cat_row = cat_row.child(tab_pill(
+        cat_seg = cat_seg.child(seg_tab_focus(
             ("it-cat", idx),
             cat.label(),
             view.category == Some(cat),
+            true,
             p,
+            &focus.category[idx + 1],
             move |cx| cb(ItemFilterUpdate::Category(Some(cat)), cx),
         ));
     }
+    let cat_count =
+        div()
+            .text_size(px(type_scale::CONTROL))
+            .text_color(p.muted)
+            .whitespace_nowrap()
+            .child(format!("共 {total_filtered} 件"));
+    let cat_row = if wide {
+        cat_row_base
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .child(cat_seg)
+            .child(cat_count)
+    } else {
+        cat_row_base
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(cat_seg)
+            .child(cat_count)
+    };
 
     let is_weapon = view.category == Some(ItemCategory::Weapon);
     let is_all = view.category.is_none();
@@ -212,28 +239,32 @@ pub fn render(
             .enumerate()
         {
             let cb = on_update.clone();
-            upg_seg = upg_seg.child(seg_item(
+            upg_seg = upg_seg.child(seg_item_focus(
                 ("it-upg", idx),
                 lbl,
                 view.upgrade == upg,
                 true,
                 p,
+                &focus.upgrade[idx],
                 move |cx| cb(ItemFilterUpdate::Upgrade(upg), cx),
             ));
         }
 
         let cb_inf = on_update.clone();
+        let wt_focus_click = focus.weapon_type.clone();
+        let inf_focus_click = focus.infusion_trigger.clone();
         let bar = div()
             .w_full()
             .px_3()
-            .py(px(6.0))
-            .rounded_lg()
+            .py(px(5.0))
+            .min_h(px(44.0))
+            .rounded(px(8.0))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(10.0))
             .flex_wrap()
             .child(
                 div()
@@ -242,31 +273,35 @@ pub fn render(
                     .whitespace_nowrap()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded_md()
+                    .gap(px(6.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
                     .border_1()
-                    .border_color(if active_wt { p.accent } else { p.border_strong })
+                    .border_color(if active_wt { p.accent_border } else { p.border_strong })
                     .bg(if active_wt { p.accent_soft } else { p.surface })
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active_wt { p.accent } else { p.text })
-                    
-                    .hover(|s| s.bg(p.surface_hover))
-                    .active(|s| s.bg(p.surface_active))
-                    .on_click(move |_, _, cx| cb_menu(ItemFilterUpdate::ToggleWeaponMenu, cx))
+                    .text_size(px(type_scale::CONTROL))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(if active_wt { p.accent_ink } else { p.text })
+                    .track_focus(focus.weapon_type)
+                    .focus_visible(|s| s.border_color(p.accent_ink))
+                    .hover(|s| s.bg(if active_wt { p.active_cell_hover } else { p.surface_hover }))
+                    .active(|s| s.bg(if active_wt { p.accent_soft } else { p.track }))
+                    .on_click(move |_, window, cx| {
+                        window.focus(&wt_focus_click, cx);
+                        cb_menu(ItemFilterUpdate::ToggleWeaponMenu, cx);
+                    })
                     .child(icon(
                         IconName::ListFilter,
-                        12.0,
+                        14.0,
                         if active_wt {
-                            p.accent
+                            p.accent_ink
                         } else {
                             p.text_secondary
                         },
                     ))
                     .child(wt_label)
-                    .child(icon(IconName::ChevronDown, 12.0, p.muted)),
+                    .child(icon(IconName::ChevronDown, 13.0, p.muted)),
             )
             .child(toolbar_divider(p))
             .child(
@@ -278,7 +313,7 @@ pub fn render(
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .text_xs()
+                            .text_size(px(type_scale::CONTROL))
                             .text_color(p.text_secondary)
                             .child("强化"),
                     )
@@ -292,13 +327,13 @@ pub fn render(
                     .whitespace_nowrap()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded_md()
+                    .gap(px(6.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
                     .border_1()
                     .border_color(if view.infusion != 0 {
-                        p.accent
+                        p.accent_border
                     } else {
                         p.border_strong
                     })
@@ -307,22 +342,26 @@ pub fn render(
                     } else {
                         p.surface
                     })
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(type_scale::CONTROL))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(if view.infusion != 0 {
-                        p.accent
+                        p.accent_ink
                     } else {
                         p.text_secondary
                     })
-                    
+                    .track_focus(focus.infusion_trigger)
+                    .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
                     .hover(|s| s.bg(p.surface_hover))
                     .active(|s| s.bg(p.surface_active))
-                    .on_click(move |_, _, cx| cb_inf(ItemFilterUpdate::ToggleInfusion, cx))
+                    .on_click(move |_, window, cx| {
+                        window.focus(&inf_focus_click, cx);
+                        cb_inf(ItemFilterUpdate::ToggleInfusion, cx);
+                    })
                     .child(icon(
                         IconName::SlidersHorizontal,
-                        12.0,
+                        14.0,
                         if view.infusion != 0 {
-                            p.accent
+                            p.accent_ink
                         } else {
                             p.text_secondary
                         },
@@ -335,7 +374,7 @@ pub fn render(
                             .unwrap_or(INFUSIONS[0])
                             .1
                     ))
-                    .child(icon(IconName::ChevronDown, 12.0, p.muted)),
+                    .child(icon(IconName::ChevronDown, 13.0, p.muted)),
             );
 
         let mut wt_panel = div()
@@ -351,6 +390,7 @@ pub fn render(
             .gap_2();
         {
             let cb_clr = on_update.clone();
+            let clr_focus_click = focus.weapon_type.clone();
             wt_panel = wt_panel.child(
                 div()
                     .flex()
@@ -361,8 +401,8 @@ pub fn render(
                     .border_color(p.border_subtle)
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(type_scale::META))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(p.text)
                             .child("官方简中武器种类（42 类）"),
                     )
@@ -370,23 +410,38 @@ pub fn render(
                         div()
                             .id("wt-clear")
                             .whitespace_nowrap()
-                            .text_xs()
-                            .text_color(p.accent)
-                            
+                            .text_size(px(type_scale::META))
+                            .text_color(p.accent_ink)
                             .hover(|s| s.bg(p.accent_soft))
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded_sm()
-                            .on_click(move |_, _, cx| cb_clr(ItemFilterUpdate::WeaponType(None), cx))
+                            .border_1()
+                            .border_color(rgba(0x00000000))
+                            .track_focus(focus.weapon_clear)
+                            .focus(|s| {
+                                s.bg(p.accent_soft)
+                                    .border_color(p.accent_ink)
+                                    .text_color(p.accent_ink)
+                            })
+                            .on_click(move |_, window, cx| {
+                                window.focus(&clr_focus_click, cx);
+                                cb_clr(ItemFilterUpdate::WeaponType(None), cx)
+                            })
                             .child("清除筛选"),
                     ),
             );
         }
+        let mut chip_index = 0usize;
         for (g_idx, (group_name, types)) in WeaponType::GROUPS.iter().enumerate() {
             let mut chips = div().flex().flex_wrap().gap_1();
             for (t_idx, &wt) in types.iter().enumerate() {
                 let active = view.weapon_type == Some(wt);
                 let cb = on_update.clone();
+                let chip_idx = chip_index;
+                chip_index += 1;
+                let chip_focus = &focus.weapon_chips[chip_idx];
+                let wt_focus_click = focus.weapon_type.clone();
                 chips = chips.child(
                     div()
                         .id(("wt-chip", g_idx * 100 + t_idx))
@@ -395,14 +450,18 @@ pub fn render(
                         .py(px(2.0))
                         .rounded_sm()
                         .border_1()
-                        .border_color(if active { p.accent } else { p.border })
+                        .border_color(if active { p.accent_border } else { p.border })
                         .bg(if active { p.accent_soft } else { p.bg })
-                        .text_xs()
-                        .text_color(if active { p.accent } else { p.text_secondary })
-                        
-                        .hover(|s| s.bg(p.surface_hover))
-                        .active(|s| s.bg(p.surface_active))
-                        .on_click(move |_, _, cx| cb(ItemFilterUpdate::WeaponType(Some(wt)), cx))
+                        .text_size(px(type_scale::META))
+                        .text_color(if active { p.accent_ink } else { p.text_secondary })
+                        .hover(|s| s.text_color(p.text))
+                        .active(|s| s.bg(if active { p.active_cell_hover } else { p.track }))
+                        .track_focus(chip_focus)
+                        .focus_visible(|s| s.border_color(p.accent_ink))
+                        .on_click(move |_, window, cx| {
+                            window.focus(&wt_focus_click, cx);
+                            cb(ItemFilterUpdate::WeaponType(Some(wt)), cx)
+                        })
                         .child(wt.label()),
                 );
             }
@@ -411,7 +470,12 @@ pub fn render(
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_xs().text_color(p.muted).child(*group_name))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::META))
+                            .text_color(p.muted)
+                            .child(*group_name),
+                    )
                     .child(chips),
             );
         }
@@ -419,12 +483,13 @@ pub fn render(
         let mut inf_seg = segmented_shell(p).flex_wrap();
         for (idx, (inf_id, lbl)) in INFUSIONS.into_iter().enumerate() {
             let cb = on_update.clone();
-            inf_seg = inf_seg.child(seg_item(
+            inf_seg = inf_seg.child(seg_item_focus(
                 ("it-inf", idx),
                 lbl,
                 view.infusion == inf_id,
                 true,
                 p,
+                &focus.infusion[idx],
                 move |cx| cb(ItemFilterUpdate::Infusion(inf_id), cx),
             ));
         }
@@ -433,7 +498,7 @@ pub fn render(
             div()
                 .w_full()
                 .px(px(pad))
-                .pb_2()
+                .pb(px(10.0))
                 .flex()
                 .flex_col()
                 .child(bar)
@@ -470,12 +535,13 @@ pub fn render(
             .enumerate()
         {
             let cb = on_update.clone();
-            qty_seg = qty_seg.child(seg_item(
+            qty_seg = qty_seg.child(seg_item_focus(
                 ("it-qty", idx),
                 lbl,
                 view.quantity == qty,
                 true,
                 p,
+                &focus.quantity[idx],
                 move |cx| cb(ItemFilterUpdate::Quantity(qty), cx),
             ));
         }
@@ -483,14 +549,15 @@ pub fn render(
         let mut bar = div()
             .w_full()
             .px_3()
-            .py(px(6.0))
-            .rounded_lg()
+            .py(px(5.0))
+            .min_h(px(44.0))
+            .rounded(px(8.0))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(10.0))
             .flex_wrap()
             .child(
                 div()
@@ -501,7 +568,7 @@ pub fn render(
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .text_xs()
+                            .text_size(px(type_scale::CONTROL))
                             .text_color(p.text_secondary)
                             .child("数量"),
                     )
@@ -515,12 +582,13 @@ pub fn render(
                 .enumerate()
             {
                 let cb = on_update.clone();
-                upg_seg = upg_seg.child(seg_item(
+                upg_seg = upg_seg.child(seg_item_focus(
                     ("it-upg", idx),
                     lbl,
                     view.upgrade == upg,
                     true,
                     p,
+                    &focus.upgrade[idx],
                     move |cx| cb(ItemFilterUpdate::Upgrade(upg), cx),
                 ));
             }
@@ -533,7 +601,7 @@ pub fn render(
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .text_xs()
+                            .text_size(px(type_scale::CONTROL))
                             .text_color(p.text_secondary)
                             .child("武器强化"),
                     )
@@ -541,7 +609,14 @@ pub fn render(
             );
         }
 
-        Some(div().w_full().px(px(pad)).pb_2().child(bar).into_any_element())
+        Some(
+            div()
+                .w_full()
+                .px(px(pad))
+                .pb(px(10.0))
+                .child(bar)
+                .into_any_element(),
+        )
     } else {
         None
     };
@@ -551,19 +626,19 @@ pub fn render(
         .flex_shrink_0()
         .w_full()
         .min_w(px(min_table_w))
-        .h(px(34.0))
+        .h(px(40.0))
         .rounded_tl(px(7.0))
         .rounded_tr(px(7.0))
         .pl_3()
         .pr(px(28.0))
-        .bg(p.bg)
+        .bg(p.surface)
         .border_b_1()
         .border_color(p.border)
         .flex()
         .items_center()
         .gap_2()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(type_scale::META))
+        .font_weight(FontWeight::NORMAL)
         .text_color(p.muted)
         .child(
             div()
@@ -582,7 +657,7 @@ pub fn render(
                         .py(px(0.5))
                         .rounded_sm()
                         .bg(p.track)
-                        .text_xs()
+                        .text_size(px(type_scale::META))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(p.text_secondary)
                         .child(format!("{total_filtered}")),
@@ -629,18 +704,20 @@ pub fn render(
         .flex()
         .flex_col();
     if view.cached_indices.is_empty() {
-        rows = rows.child(
-            div()
-                .py_10()
-                .flex()
-                .justify_center()
-                .text_xs()
-                .text_color(p.muted)
-                .child("没有匹配的物品"),
-        );
+        rows = rows.child(empty_state(
+            IconName::Search,
+            "没有匹配的物品",
+            Some("试试清空搜索关键词，或切换分类与筛选条件。"),
+            p,
+        ));
     } else {
         let visible_count = total_filtered.min(MAX_VISIBLE_ROWS);
-        for (row_idx, &idx) in view.cached_indices.iter().take(MAX_VISIBLE_ROWS).enumerate() {
+        for (row_idx, &idx) in view
+            .cached_indices
+            .iter()
+            .take(MAX_VISIBLE_ROWS)
+            .enumerate()
+        {
             let item = &all_items[idx];
             let item_id = item.id;
             let fav = view.favorites.contains(&item_id);
@@ -692,7 +769,8 @@ pub fn render(
                     .w_full()
                     .pl_3()
                     .pr_3()
-                    .py(px(6.5))
+                    .min_h(px(42.0))
+                    .py(px(4.0))
                     .border_color(p.border_subtle)
                     .when(has_bottom, |d| d.border_b_1())
                     .flex()
@@ -707,13 +785,16 @@ pub fn render(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(fav_star_btn(("item-fav", item_id as usize), fav, p, move |cx| {
-                                cb_fav(ItemFilterUpdate::ToggleFavorite(item_id), cx)
-                            }))
+                            .child(fav_star_btn(
+                                ("item-fav", item_id as usize),
+                                fav,
+                                p,
+                                move |cx| cb_fav(ItemFilterUpdate::ToggleFavorite(item_id), cx),
+                            ))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::NORMAL)
                                     .text_color(p.text)
                                     .truncate()
                                     .child(item_name.clone()),
@@ -730,14 +811,14 @@ pub fn render(
                             .justify_center()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(type_scale::META))
                                     .whitespace_nowrap()
                                     .px(px(6.0))
                                     .py(px(1.0))
                                     .rounded_sm()
                                     .bg(p.track)
                                     .border_1()
-                                    .border_color(p.border)
+                                    .border_color(p.border_subtle)
                                     .text_color(p.text_secondary)
                                     .truncate()
                                     .child(cat_badge),
@@ -752,15 +833,11 @@ pub fn render(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_xs()
+                            .text_size(px(type_scale::META))
                             .whitespace_nowrap()
-                            .font_weight(if meta_label.is_some() {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(if meta_label.is_some() {
-                                p.accent
+                                p.accent_ink
                             } else {
                                 p.muted
                             })
@@ -774,13 +851,13 @@ pub fn render(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(action_btn(
+                            .child(row_action_btn(
                                 ("item-add", item_id as usize),
                                 Some(IconName::Plus),
                                 "添加",
                                 in_world,
                                 p,
-                                move |_| {
+                                move |_, _| {
                                     c_add.run_action_with_toast(
                                         ActionCommand::ItemGib {
                                             item_id,
@@ -803,7 +880,7 @@ pub fn render(
         pad,
         min_table_w,
         content_w,
-        total_filtered,
+        (total_filtered > MAX_VISIBLE_ROWS).then_some(total_filtered),
         thead,
         rows,
         p,

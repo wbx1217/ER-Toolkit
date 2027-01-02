@@ -2,6 +2,22 @@ use std::collections::HashMap;
 
 const ITEMS_TSV: &str = include_str!("../data/items.tsv");
 
+pub const INFUSIONS: [(u8, &str); 13] = [
+    (0, "普通"),
+    (1, "厚重"),
+    (2, "锋利"),
+    (3, "优质"),
+    (4, "火焰"),
+    (5, "焰术"),
+    (6, "雷电"),
+    (7, "神圣"),
+    (8, "魔力"),
+    (9, "寒冷"),
+    (10, "毒"),
+    (11, "血"),
+    (12, "神秘"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemCategory {
     Upgrade,
@@ -443,7 +459,11 @@ mod tests {
     fn classifies_every_weapon_in_catalog() {
         let cat = ItemCatalog::new();
         let mut count = 0usize;
-        for item in cat.all().iter().filter(|i| i.category == ItemCategory::Weapon) {
+        for item in cat
+            .all()
+            .iter()
+            .filter(|i| i.category == ItemCategory::Weapon)
+        {
             count += 1;
             assert!(
                 item.weapon_type().is_some(),
@@ -454,7 +474,10 @@ mod tests {
             );
         }
         assert!(count >= 450);
-        assert_eq!(WeaponType::GROUPS.iter().map(|g| g.1.len()).sum::<usize>(), 42);
+        assert_eq!(
+            WeaponType::GROUPS.iter().map(|g| g.1.len()).sum::<usize>(),
+            42
+        );
         assert!(
             cat.filter(Some(ItemCategory::Weapon), "匕首")
                 .iter()
@@ -483,7 +506,11 @@ mod tests {
         let non_zh: Vec<String> = cat
             .all()
             .iter()
-            .filter(|i| !i.name.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)))
+            .filter(|i| {
+                !i.name
+                    .chars()
+                    .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+            })
             .map(|i| format!("0x{:X}: {}", i.id, i.name))
             .collect();
         assert!(

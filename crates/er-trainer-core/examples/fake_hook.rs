@@ -67,7 +67,10 @@ impl Read for PipeHandle {
             )
         };
         if ok == 0 {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe read failed"));
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "pipe read failed",
+            ));
         }
         Ok(read as usize)
     }
@@ -89,7 +92,10 @@ impl Write for PipeHandle {
             )
         };
         if ok == 0 {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe write failed"));
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "pipe write failed",
+            ));
         }
         Ok(written as usize)
     }
@@ -122,6 +128,7 @@ fn load_initial_snapshot() -> TelemetrySnapshot {
         snap.buff_duration_mult = 1.0;
         snap.light_mode = 0;
         snap.auto_pickup_mask = pickup_mask::DEFAULT;
+        snap.parry_display = er_protocol::parry_display::PRACTICE;
         println!("[fake_hook] loaded fixture {}", fixture.display());
         return snap;
     }
@@ -142,7 +149,8 @@ fn load_initial_snapshot() -> TelemetrySnapshot {
         damage_in_mult: 1.0,
         auto_pickup_range: 2.0,
         auto_pickup_mask: pickup_mask::DEFAULT,
-        session_id: 0,
+        parry_display: er_protocol::parry_display::PRACTICE,
+        session_id: 1,
     }
 }
 
@@ -150,6 +158,7 @@ fn capabilities() -> Vec<FeatureCapability> {
     let all = [
         ids::GOD_MODE,
         ids::INF_HP,
+        ids::NO_FALL_DAMAGE,
         ids::INF_FP,
         ids::INF_STAMINA,
         ids::INF_GOODS,
@@ -162,6 +171,7 @@ fn capabilities() -> Vec<FeatureCapability> {
         ids::OUTGOING_DAMAGE_MULT,
         ids::INCOMING_DAMAGE_MULT,
         ids::PARRY_ASSIST,
+        ids::PARRY_DISPLAY,
         ids::FULL_FRAME_PARRY,
         ids::STEALTH_MODE,
         ids::INFINITE_GREAT_RUNE,
@@ -200,6 +210,7 @@ fn rollback(toggles: &mut HashSet<FeatureId>, snap: &mut TelemetrySnapshot) {
     snap.damage_in_mult = 1.0;
     snap.auto_pickup_range = 2.0;
     snap.auto_pickup_mask = pickup_mask::DEFAULT;
+    snap.parry_display = er_protocol::parry_display::PRACTICE;
 }
 
 fn mock_malenia_target() -> TargetSnapshot {
@@ -229,6 +240,42 @@ fn handle(
     defeated: &mut HashSet<u32>,
 ) -> HookResponse {
     match req {
+        HookRequest::SessionAction {
+            session_id,
+            cmd,
+            night,
+        } => {
+            if session_id != snap.session_id {
+                return HookResponse::Error("会话失效".into());
+            }
+            if night {
+                handle(
+                    HookRequest::RunAction(ActionCommand::SetTime {
+                        hour: 22,
+                        minute: 0,
+                    }),
+                    toggles,
+                    snap,
+                    defeated,
+                );
+            }
+            handle(HookRequest::RunAction(cmd), toggles, snap, defeated)
+        }
+        HookRequest::SessionFeature {
+            session_id,
+            id,
+            value,
+        } => {
+            if session_id != snap.session_id {
+                return HookResponse::Error("会话失效".into());
+            }
+            handle(
+                HookRequest::SetFeature { id, value },
+                toggles,
+                snap,
+                defeated,
+            )
+        }
         HookRequest::Ping => HookResponse::Pong,
         HookRequest::GetCapabilities => HookResponse::Capabilities(capabilities()),
         HookRequest::GetTelemetry => {
@@ -236,8 +283,12 @@ fn handle(
             HookResponse::Telemetry(snap.clone())
         }
         HookRequest::GetTargetSnapshot => HookResponse::Target(Some(mock_malenia_target())),
-        HookRequest::QueryEventFlags(flags) => {
-            let res = flags.into_iter().map(|f| (f, defeated.contains(&f))).collect();
+        HookRequest::BossProgress => HookResponse::Ack,
+        HookRequest::BossFlags { flags, .. } | HookRequest::QueryEventFlags(flags) => {
+            let res = flags
+                .into_iter()
+                .map(|f| (f, defeated.contains(&f)))
+                .collect();
             HookResponse::EventFlags(res)
         }
         HookRequest::DumpBonfires => HookResponse::Bonfires(Vec::new()),
@@ -258,11 +309,19 @@ fn handle(
                 HookResponse::Ack
             }
             (ids::AUTO_PICKUP_RANGE, FeatureValue::Float(r)) => {
-                snap.auto_pickup_range = if r.is_finite() { r.clamp(1.0, 10.0) } else { 2.0 };
+                snap.auto_pickup_range = if r.is_finite() {
+                    r.clamp(1.0, 10.0)
+                } else {
+                    2.0
+                };
                 HookResponse::Ack
             }
             (ids::AUTO_PICKUP_MASK, FeatureValue::Int(m)) => {
                 snap.auto_pickup_mask = (m as u8) & pickup_mask::ALL;
+                HookResponse::Ack
+            }
+            (ids::PARRY_DISPLAY, FeatureValue::Int(m)) => {
+                snap.parry_display = (m as u8) & er_protocol::parry_display::ANALYSIS;
                 HookResponse::Ack
             }
             (ids::LIGHT_MODE, FeatureValue::Int(m)) => {
@@ -322,13 +381,10 @@ fn handle(
             ActionCommand::ApplySpEffect { .. } | ActionCommand::RemoveSpEffect { .. } => {
                 HookResponse::Ack
             }
-            ActionCommand::ResetEventFlags { flags, .. } => {
-                for (flag_id, val) in flags {
-                    if val {
-                        defeated.insert(flag_id);
-                    } else {
-                        defeated.remove(&flag_id);
-                    }
+            ActionCommand::ResetEventFlags { .. } => HookResponse::Error("旧版请求".into()),
+            ActionCommand::BossChallenge { boss, rematch } => {
+                if rematch {
+                    defeated.remove(&boss);
                 }
                 HookResponse::Ack
             }
