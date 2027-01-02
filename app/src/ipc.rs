@@ -92,9 +92,7 @@ impl ClientSnapshot {
     }
 }
 
-/// Per-field sequence-tracked optimistic overrides so stale telemetry never
-/// overwrites fresh clicks, failed requests revert immediately, and unrelated
-/// fields never mask each other.
+/// Acknowledgements retire only edits up to their own sequence number.
 #[derive(Default)]
 struct PendingOverrides {
     next_seq: u64,
@@ -122,7 +120,7 @@ impl PendingOverrides {
     }
 
     fn apply_to(&self, snap: &mut TelemetrySnapshot) {
-        if let Some(rb_seq) = self.rollback_seq {
+        if self.rollback_seq.is_some() {
             snap.active_toggles.clear();
             snap.player_speed = 1.0;
             snap.light_mode = 0;
@@ -132,81 +130,26 @@ impl PendingOverrides {
             snap.auto_pickup_range = 2.0;
             snap.auto_pickup_mask = pickup_mask::DEFAULT;
             snap.parry_display = er_protocol::parry_display::PRACTICE;
-            for (&id, &(enabled, seq)) in &self.bools {
-                if seq > rb_seq {
-                    set_toggle_in_vec(&mut snap.active_toggles, id, enabled);
-                }
-            }
-            if let Some((v, seq)) = self.player_speed
-                && seq > rb_seq
-            {
-                snap.player_speed = v;
-            }
-            if let Some((v, seq)) = self.light_mode
-                && seq > rb_seq
-            {
-                snap.light_mode = v;
-            }
-            if let Some((v, seq)) = self.buff_duration_mult
-                && seq > rb_seq
-            {
-                snap.buff_duration_mult = v;
-            }
-            if let Some((v, seq)) = self.damage_out_mult
-                && seq > rb_seq
-            {
-                snap.damage_out_mult = v;
-            }
-            if let Some((v, seq)) = self.damage_in_mult
-                && seq > rb_seq
-            {
-                snap.damage_in_mult = v;
-            }
-            if let Some((v, seq)) = self.auto_pickup_range
-                && seq > rb_seq
-            {
-                snap.auto_pickup_range = v;
-            }
-            if let Some((v, seq)) = self.auto_pickup_mask
-                && seq > rb_seq
-            {
-                snap.auto_pickup_mask = v;
-            }
-            if let Some((v, seq)) = self.parry_display
-                && seq > rb_seq
-            {
-                snap.parry_display = v;
-            }
-        } else {
-            for (&id, &(enabled, _)) in &self.bools {
+        }
+        let cutoff = self.rollback_seq.unwrap_or(0);
+        for (&id, &(enabled, seq)) in &self.bools {
+            if seq > cutoff {
                 set_toggle_in_vec(&mut snap.active_toggles, id, enabled);
             }
-            if let Some((v, _)) = self.player_speed {
-                snap.player_speed = v;
-            }
-            if let Some((v, _)) = self.light_mode {
-                snap.light_mode = v;
-            }
-            if let Some((v, _)) = self.buff_duration_mult {
-                snap.buff_duration_mult = v;
-            }
-            if let Some((v, _)) = self.damage_out_mult {
-                snap.damage_out_mult = v;
-            }
-            if let Some((v, _)) = self.damage_in_mult {
-                snap.damage_in_mult = v;
-            }
-            if let Some((v, _)) = self.auto_pickup_range {
-                snap.auto_pickup_range = v;
-            }
-            if let Some((v, _)) = self.auto_pickup_mask {
-                snap.auto_pickup_mask = v;
-            }
-            if let Some((v, _)) = self.parry_display {
-                snap.parry_display = v;
-            }
         }
-
+        apply_newer(&mut snap.player_speed, self.player_speed, cutoff);
+        apply_newer(&mut snap.light_mode, self.light_mode, cutoff);
+        apply_newer(
+            &mut snap.buff_duration_mult,
+            self.buff_duration_mult,
+            cutoff,
+        );
+        apply_newer(&mut snap.damage_out_mult, self.damage_out_mult, cutoff);
+        apply_newer(&mut snap.damage_in_mult, self.damage_in_mult, cutoff);
+        apply_newer(&mut snap.auto_pickup_range, self.auto_pickup_range, cutoff);
+        apply_newer(&mut snap.auto_pickup_mask, self.auto_pickup_mask, cutoff);
+        apply_newer(&mut snap.parry_display, self.parry_display, cutoff);
+        // Blessings are persistent character writes, outside temporary rollback.
         if let Some((v, _)) = self.scadutree_blessing {
             snap.scadutree_blessing = v;
         }
@@ -233,18 +176,15 @@ impl PendingOverrides {
     }
 
     fn clear_all(&mut self) {
-        self.bools.clear();
-        self.player_speed = None;
-        self.light_mode = None;
-        self.buff_duration_mult = None;
-        self.damage_out_mult = None;
-        self.damage_in_mult = None;
-        self.auto_pickup_range = None;
-        self.auto_pickup_mask = None;
-        self.parry_display = None;
-        self.scadutree_blessing = None;
-        self.spirit_ash_blessing = None;
-        self.rollback_seq = None;
+        self.clear_up_to(u64::MAX);
+    }
+}
+
+fn apply_newer<T>(target: &mut T, pending: Option<(T, u64)>, cutoff: u64) {
+    if let Some((value, seq)) = pending
+        && seq > cutoff
+    {
+        *target = value;
     }
 }
 

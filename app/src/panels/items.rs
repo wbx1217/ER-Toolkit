@@ -87,21 +87,9 @@ impl ItemViewState {
             .filter(|(_, i)| self.category.is_none_or(|c| i.category == c))
             .filter(|(_, i)| wt_filter.is_none_or(|wt| i.weapon_type() == Some(wt)))
             .filter(|(_, i)| {
-                if q.is_empty() {
-                    return true;
-                }
-                let zh = self.display_name(i.id, &i.name);
-                if zh.to_lowercase().contains(&q)
-                    || i.name.to_lowercase().contains(&q)
-                    || i.category.label().to_lowercase().contains(&q)
-                    || i.keywords.to_lowercase().contains(&q)
-                {
-                    return true;
-                }
-                if let Some(wt) = i.weapon_type() {
-                    return wt.label().contains(&q) || wt.aliases().contains(&q);
-                }
-                false
+                i.matches_query(&q)
+                    || self.localized_names.get(&i.id)
+                        .is_some_and(|name| name.to_lowercase().contains(&q))
             })
             .map(|(idx, _)| idx)
             .collect();
@@ -906,4 +894,27 @@ pub fn render(
                 .when_some(toolbar_block, |this, bar| this.child(bar))
                 .child(table_card),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ItemViewState, ItemCategory, HashSet, HashMap};
+
+    #[test]
+    fn localized_search_keeps_original_names_and_weapon_filters() {
+        let mut view = ItemViewState::new(
+            Default::default(),
+            HashSet::new(),
+            HashMap::from([(9_060_000, "测试译名".into())]),
+        );
+        view.category = Some(ItemCategory::Weapon);
+        for query in ["测试译名", " MOONVEIL ", "yueyin"] {
+            view.rebuild_cache(query);
+            assert_eq!(view.cached_indices.len(), 1);
+            assert_eq!(view.catalogs.items().all()[view.cached_indices[0]].id, 9_060_000);
+        }
+        view.category = Some(ItemCategory::Armor);
+        view.rebuild_cache("测试译名");
+        assert!(view.cached_indices.is_empty());
+    }
 }

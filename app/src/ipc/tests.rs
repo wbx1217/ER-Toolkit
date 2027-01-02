@@ -314,6 +314,56 @@ fn pending_overrides_isolate_fields_and_preserve_newer_clicks() {
 }
 
 #[test]
+fn pickup_edits_merge_offline_and_queue_only_valid_bits_online() {
+    let (client, rx) = test_client();
+    client.toggle_pickup_mask_bit(pickup_mask::ENEMY_DROPS);
+    assert!(rx.try_recv().is_err());
+    {
+        let mut g = client.state.lock().unwrap();
+        g.snap.connected = true;
+        g.snap.telemetry.in_world = true;
+        g.snap.telemetry.session_id = 1;
+    }
+    client.toggle_pickup_mask_bit(pickup_mask::WORLD_ITEMS | 0x80);
+    client.toggle_pickup_mask_bit(pickup_mask::MATERIALS);
+    for expected in [7, 6] {
+        let UiCommand::SetFeature {
+            id: ids::AUTO_PICKUP_MASK,
+            value: FeatureValue::Int(value),
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(value, expected);
+    }
+    assert_eq!(client.snapshot().telemetry.auto_pickup_mask, 6);
+}
+
+#[test]
+fn rollback_keeps_blessings_and_only_newer_temporary_edits() {
+    let mut pending = PendingOverrides {
+        next_seq: 4,
+        player_speed: Some((3.0, 1)),
+        scadutree_blessing: Some((12, 2)),
+        rollback_seq: Some(3),
+        damage_out_mult: Some((4.0, 4)),
+        ..Default::default()
+    };
+    let mut snap = TelemetrySnapshot {
+        spirit_ash_blessing: 8,
+        ..Default::default()
+    };
+    pending.apply_to(&mut snap);
+    assert_eq!(snap.player_speed, 1.0);
+    assert_eq!(snap.damage_out_mult, 4.0);
+    assert_eq!(snap.scadutree_blessing, 12);
+    assert_eq!(snap.spirit_ash_blessing, 8);
+    pending.clear_all();
+    assert_eq!(pending.alloc_seq(), 5);
+}
+
+#[test]
 fn consecutive_parry_changes_merge() {
     use er_protocol::parry_display as p;
     let (c, _rx) = test_client();

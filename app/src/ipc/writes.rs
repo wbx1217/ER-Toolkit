@@ -54,39 +54,12 @@ impl TrainerClient {
     }
 
     pub fn toggle_pickup_mask_bit(&self, bit: u8) {
-        let mut out: Option<(u64, u8)> = None;
-        update_shared(&self.state, &self.version, |g| {
-            if g.closing
-                || g.restoring_save
-                || (g.snap.ready() && !g.snap.is_feature_available(ids::AUTO_PICKUP_MASK))
-            {
-                return false;
-            }
-            let next = (g
-                .snap
-                .memory
+        self.update_int(ids::AUTO_PICKUP_MASK, |memory| {
+            let current = memory
                 .last(ids::AUTO_PICKUP_MASK)
-                .unwrap_or(pickup_mask::DEFAULT as f32) as u8
-                ^ bit)
-                & pickup_mask::ALL;
-            g.snap.memory.set(ids::AUTO_PICKUP_MASK, next.into());
-            if !g.snap.ready() {
-                return true;
-            }
-            let seq = g.pending.alloc_seq();
-            g.pending.auto_pickup_mask = Some((next, seq));
-            g.snap.telemetry.auto_pickup_mask = next;
-            out = Some((seq, next));
-            true
+                .unwrap_or(pickup_mask::DEFAULT as f32) as u8;
+            i64::from((current ^ bit) & pickup_mask::ALL)
         });
-        if let Some((seq, next)) = out {
-            let _ = self.tx.send(UiCommand::SetFeature {
-                seq,
-                id: ids::AUTO_PICKUP_MASK,
-                value: FeatureValue::Int(next as i64),
-                toast_on_ok: None,
-            });
-        }
     }
 
     pub fn adjust_int(&self, id: FeatureId, delta: i64, min: i64, max: i64) {
@@ -344,15 +317,7 @@ impl TrainerClient {
             if matches!(cmd, ActionCommand::RollbackAll) {
                 g.pending.clear_all();
                 g.pending.rollback_seq = Some(seq);
-                g.snap.telemetry.active_toggles.clear();
-                g.snap.telemetry.player_speed = 1.0;
-                g.snap.telemetry.light_mode = 0;
-                g.snap.telemetry.buff_duration_mult = 1.0;
-                g.snap.telemetry.damage_out_mult = 1.0;
-                g.snap.telemetry.damage_in_mult = 1.0;
-                g.snap.telemetry.auto_pickup_range = 2.0;
-                g.snap.telemetry.auto_pickup_mask = pickup_mask::DEFAULT;
-                g.snap.telemetry.parry_display = er_protocol::parry_display::PRACTICE;
+                g.pending.apply_to(&mut g.snap.telemetry);
                 return true;
             }
             false

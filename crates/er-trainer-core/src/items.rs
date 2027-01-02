@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 const ITEMS_TSV: &str = include_str!("../data/items.tsv");
 
 pub const INFUSIONS: [(u8, &str); 13] = [
@@ -318,6 +316,17 @@ pub struct ItemSpec {
 }
 
 impl ItemSpec {
+    pub fn matches_query(&self, lowercase_query: &str) -> bool {
+        let q = lowercase_query;
+        q.is_empty()
+            || self.name.to_lowercase().contains(q)
+            || self.category.label().to_lowercase().contains(q)
+            || self.keywords.to_lowercase().contains(q)
+            || self.weapon_type().is_some_and(|wt| {
+                wt.label().contains(q) || wt.aliases().contains(q)
+            })
+    }
+
     pub fn weapon_type(&self) -> Option<WeaponType> {
         if self.category == ItemCategory::Weapon {
             WeaponType::from_item_id(self.id)
@@ -378,43 +387,12 @@ impl ItemCatalog {
         &self.items
     }
 
-    pub fn apply_localized_names(&mut self, names: &HashMap<u32, String>) {
-        for item in &mut self.items {
-            if let Some(zh) = names.get(&item.id)
-                && !zh.is_empty()
-                && item.name != *zh
-            {
-                let old = std::mem::replace(&mut item.name, zh.clone());
-                if !item.keywords.contains(&old) {
-                    if !item.keywords.is_empty() {
-                        item.keywords.push(' ');
-                    }
-                    item.keywords.push_str(&old);
-                }
-            }
-        }
-    }
-
     pub fn filter(&self, category: Option<ItemCategory>, query: &str) -> Vec<&ItemSpec> {
         let q = query.trim().to_lowercase();
         self.items
             .iter()
             .filter(|i| category.is_none_or(|c| i.category == c))
-            .filter(|i| {
-                if q.is_empty() {
-                    return true;
-                }
-                if i.name.to_lowercase().contains(&q)
-                    || i.category.label().to_lowercase().contains(&q)
-                    || i.keywords.to_lowercase().contains(&q)
-                {
-                    return true;
-                }
-                if let Some(wt) = i.weapon_type() {
-                    return wt.label().contains(&q) || wt.aliases().contains(&q);
-                }
-                false
-            })
+            .filter(|i| i.matches_query(&q))
             .collect()
     }
 }

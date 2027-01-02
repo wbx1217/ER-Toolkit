@@ -12,32 +12,6 @@ pub enum FeatureCategory {
     Travel,
 }
 
-impl FeatureCategory {
-    pub const ALL: [FeatureCategory; 8] = [
-        Self::CombatCore,
-        Self::DamageMult,
-        Self::CombatAssist,
-        Self::AutoPickup,
-        Self::Stats,
-        Self::LightAndBuff,
-        Self::World,
-        Self::Travel,
-    ];
-
-    pub fn card_key(self) -> &'static str {
-        match self {
-            Self::CombatCore => "core",
-            Self::DamageMult => "damage",
-            Self::CombatAssist => "assist",
-            Self::AutoPickup => "pickup",
-            Self::Stats => "stats",
-            Self::LightAndBuff => "light",
-            Self::World => "world",
-            Self::Travel => "travel",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlKind {
     Toggle,
