@@ -92,7 +92,7 @@ impl AppShell {
                     .when(!is_last, |d| d.border_b_1())
                     .when(is_last, |d| d.rounded_bl(px(7.0)).rounded_br(px(7.0)))
                     .bg(if selected { p.surface_hover } else { p.popover })
-                    .hover(|s| s.text_color(p.text))
+                    .when(!selected, |d| d.hover(|s| s.bg(p.surface_hover)))
                     .focus_visible(|s| s.border_1().border_color(p.accent_ink))
                     .on_click(move |_, window, cx| {
                         window.focus(&mode_focus_click, cx);
@@ -205,13 +205,15 @@ impl AppShell {
                             .track_focus(&self.settings_memory_reset_focus)
                             .anchor_scroll(Some(self.settings_trainer_anchors[0].clone()))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(rgba(0x00000000))
                             .px_1()
                             .py(px(2.0))
                             .text_size(px(type_scale::META))
                             .text_color(p.accent)
                             .cursor_pointer()
                             .hover(|s| s.bg(p.surface_hover))
-                            .focus(|s| s.bg(p.surface_hover).text_color(p.accent_ink))
+                            .focus_visible(|s| s.border_color(p.accent_ink))
                             .tooltip(|w, cx| {
                                 super::simple_tooltip(
                                     "仅恢复默认记忆设置，不影响当前已开启的功能",
@@ -253,13 +255,15 @@ impl AppShell {
                             self.settings_trainer_anchors[1 + group_index].clone(),
                         ))
                         .rounded(px(4.0))
+                        .border_1()
+                        .border_color(rgba(0x00000000))
                         .px_1()
                         .py(px(2.0))
                         .text_size(px(type_scale::META))
                         .text_color(p.accent)
                         .cursor_pointer()
                         .hover(|s| s.bg(p.surface_hover))
-                        .focus(|s| s.bg(p.surface_hover).text_color(p.accent_ink))
+                        .focus_visible(|s| s.border_color(p.accent_ink))
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&group_click_focus, cx);
@@ -298,7 +302,7 @@ impl AppShell {
                             .border_color(rgba(0x00000000))
                             .cursor_pointer()
                             .hover(|s| s.bg(p.surface_hover))
-                            .focus(|s| s.bg(p.accent_soft).border_color(p.accent_ink))
+                            .focus_visible(|s| s.border_color(p.accent_ink))
                             .child(checkbox_mark(checked, p))
                             .child(
                                 div()

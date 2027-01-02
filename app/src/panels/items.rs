@@ -308,7 +308,8 @@ pub fn render(
                     .child(upg_seg),
             )
             .child(toolbar_divider(p))
-            .child(
+            .child({
+                let active_inf = view.infusion != 0;
                 div()
                     .id("btn-infusion-drawer")
                     .flex_shrink_0()
@@ -320,27 +321,39 @@ pub fn render(
                     .px(px(10.0))
                     .rounded(px(6.0))
                     .border_1()
-                    .border_color(if view.infusion != 0 {
+                    .border_color(if active_inf {
                         p.accent_border
                     } else {
                         p.border_strong
                     })
-                    .bg(if view.infusion != 0 {
+                    .bg(if active_inf {
                         p.accent_soft
                     } else {
                         p.surface
                     })
                     .text_size(px(type_scale::CONTROL))
                     .font_weight(FontWeight::NORMAL)
-                    .text_color(if view.infusion != 0 {
+                    .text_color(if active_inf {
                         p.accent_ink
                     } else {
                         p.text_secondary
                     })
                     .track_focus(focus.infusion_trigger)
-                    .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
-                    .hover(|s| s.bg(p.surface_hover))
-                    .active(|s| s.bg(p.surface_active))
+                    .focus_visible(|s| s.border_color(p.accent_ink))
+                    .hover(move |s| {
+                        s.bg(if active_inf {
+                            p.active_cell_hover
+                        } else {
+                            p.surface_hover
+                        })
+                    })
+                    .active(move |s| {
+                        s.bg(if active_inf {
+                            p.accent_soft
+                        } else {
+                            p.track
+                        })
+                    })
                     .on_click(move |_, window, cx| {
                         window.focus(&inf_focus_click, cx);
                         cb_inf(ItemFilterUpdate::ToggleInfusion, cx);
@@ -348,7 +361,7 @@ pub fn render(
                     .child(icon(
                         IconName::SlidersHorizontal,
                         14.0,
-                        if view.infusion != 0 {
+                        if active_inf {
                             p.accent_ink
                         } else {
                             p.text_secondary
@@ -362,8 +375,8 @@ pub fn render(
                             .unwrap_or(INFUSIONS[0])
                             .1
                     ))
-                    .child(icon(IconName::ChevronDown, 13.0, p.muted)),
-            );
+                    .child(icon(IconName::ChevronDown, 13.0, p.muted))
+            });
 
         let mut wt_panel = div()
             .w_full()
@@ -407,11 +420,7 @@ pub fn render(
                             .border_1()
                             .border_color(rgba(0x00000000))
                             .track_focus(focus.weapon_clear)
-                            .focus(|s| {
-                                s.bg(p.accent_soft)
-                                    .border_color(p.accent_ink)
-                                    .text_color(p.accent_ink)
-                            })
+                            .focus_visible(|s| s.border_color(p.accent_ink))
                             .on_click(move |_, window, cx| {
                                 window.focus(&clr_focus_click, cx);
                                 cb_clr(ItemFilterUpdate::WeaponType(None), cx)
@@ -634,7 +643,6 @@ pub fn render(
                 .min_w(px(MIN_NAME_W))
                 .flex()
                 .items_center()
-                .justify_center()
                 .gap_2()
                 .child(div().whitespace_nowrap().child("物品名称"))
                 .child(

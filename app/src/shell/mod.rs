@@ -483,6 +483,7 @@ pub struct AppShell {
     item_view: ItemViewState,
     boss_view: BossViewState,
     _input_sub: Subscription,
+    _rune_sub: Subscription,
     _keystroke_sub: Subscription,
 }
 
@@ -807,6 +808,9 @@ impl AppShell {
                             if raw.trim() != formatted {
                                 state.update(cx, |s, cx| s.set_value(formatted, window, cx));
                             }
+                            if matches!(event, InputEvent::PressEnter { .. }) {
+                                window.blur(cx);
+                            }
                         }
                         InputEvent::Focus => {}
                     }
@@ -821,6 +825,19 @@ impl AppShell {
                 this.apply_search_query(next_query, cx);
             }
         });
+        let rune_sub = cx.subscribe_in(
+            &rune_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && this.snap.ready()
+                    && this.snap.is_feature_available(er_protocol::ids::RUNES)
+                {
+                    crate::panels::trainer::submit_rune_target(state, &this.client, window, cx);
+                    cx.notify();
+                }
+            },
+        );
 
         let keystroke_sub = keybindings::setup_keystroke_interceptor(cx);
 
@@ -1143,6 +1160,7 @@ impl AppShell {
             item_view,
             boss_view,
             _input_sub: input_sub,
+            _rune_sub: rune_sub,
             _keystroke_sub: keystroke_sub,
         };
         if !shell.hotkeys.failed.is_empty() || !shell.hotkey_map.migration_issues.is_empty() {

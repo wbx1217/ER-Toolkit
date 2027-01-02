@@ -62,7 +62,7 @@ pub fn control_row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
 /// Shared hover/focus surface for a whole-row setting control.
 pub fn setting_row_interactive(row: Stateful<Div>, p: Palette) -> Stateful<Div> {
     row.hover(|s| s.bg(p.surface_hover))
-        .focus(|s| s.bg(p.surface_hover))
+        .focus_visible(|s| s.bg(p.surface_hover))
 }
 
 pub fn toggle_row_layout(id: impl Into<ElementId>) -> Stateful<Div> {

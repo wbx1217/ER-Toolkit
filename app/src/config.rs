@@ -139,17 +139,17 @@ impl Default for HudLayout {
             section_gap: 0.0,
             bar_font_sz: 11.0,
             timer_font_sz: 11.0,
-            text_opacity: 65.0,
+            text_opacity: 90.0,
             dmg_icon_sz: 30.0,
             dmg_gap: 0.5,
             col_gap: 2.0,
             dmg_font_sz: 7.5,
             dmg_inset_r: 1.0,
             dmg_inset_b: 3.0,
-            status_icon_sz: 28.0,
-            effect_bar_h: 25.0,
-            effect_icon_sz: 26.0,
-            effect_icon_gap: -3.0,
+            status_icon_sz: 26.0,
+            effect_bar_h: 26.0,
+            effect_icon_sz: 35.0,
+            effect_icon_gap: 0.5,
         }
     }
 }
@@ -1042,6 +1042,10 @@ mod tests {
         assert!(cfg.hud.show_stagger_timer && cfg.hud.show_dmg_grid && cfg.hud.use_dynamic_mults);
         assert!(!cfg.hud.hide_blight_madness && !cfg.hud.hide_bar_text);
         assert_eq!(cfg.hud.layout, HudLayout::default());
+        assert_eq!(
+            cfg.hud.layout.summary_text(cfg.hud.scale, cfg.hud.opacity),
+            "scale=100%, opacity=100%, bar_w=252, bar_h=23, bar_gap=-0.5, section_gap=0, bar_font_sz=11, timer_font_sz=11, text_opacity=90, dmg_icon_sz=30, dmg_gap=0.5, col_gap=2, dmg_font_sz=7.5, dmg_inset_r=1, dmg_inset_b=3, status_icon_sz=26, effect_bar_h=26, effect_icon_sz=35, effect_icon_gap=0.5"
+        );
 
         cfg.hud = HudConfig {
             enabled: true,

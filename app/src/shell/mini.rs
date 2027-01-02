@@ -110,7 +110,7 @@ impl AppShell {
                 p.text
             })
             .hover(|s| s.bg(p.surface).border_color(p.border_strong))
-            .focus(|s| s.bg(p.surface).border_color(p.accent))
+            .focus_visible(|s| s.border_color(p.accent))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| {
                 let opening = !this.mini_opacity_menu_open;
@@ -199,6 +199,9 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_active))
+                            .tooltip(|w, cx| {
+                                super::ui::simple_tooltip("自定义迷你窗功能", w, cx)
+                            })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.set_mini_mode(false, window, cx);
@@ -206,7 +209,8 @@ impl AppShell {
                             }))
                             .child(icon(IconName::Settings, 11.5, p.accent)),
                     )
-                    .child(
+                    .child({
+                        let pinned = self.mini_pinned;
                         div()
                             .id("mini-pin-btn")
                             .size(px(19.0))
@@ -215,6 +219,13 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_active))
+                            .tooltip(move |w, cx| {
+                                super::ui::simple_tooltip(
+                                    if pinned { "取消置顶" } else { "置顶窗口" },
+                                    w,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.mini_pinned = !this.mini_pinned;
@@ -228,15 +239,15 @@ impl AppShell {
                                 cx.notify();
                             }))
                             .child(icon(
-                                if self.mini_pinned {
+                                if pinned {
                                     IconName::Pin
                                 } else {
                                     IconName::PinOff
                                 },
                                 11.5,
-                                if self.mini_pinned { p.accent } else { p.muted },
-                            )),
-                    )
+                                if pinned { p.accent } else { p.muted },
+                            ))
+                    })
                     .child(
                         div()
                             .id("mini-expand-btn")
@@ -246,6 +257,9 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_active))
+                            .tooltip(|w, cx| {
+                                super::ui::simple_tooltip("返回主窗口", w, cx)
+                            })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.set_mini_mode(false, window, cx);

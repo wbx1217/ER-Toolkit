@@ -101,7 +101,7 @@ pub(super) fn render(
         let (title, hint) = match out.empty_reason() {
             Some(EmptyReason::NoData) => (
                 "暂无存档备份",
-                "点击右上角「立即备份」留档；修改器永久修改前也会自动备份到此处。",
+                "点击右上角「立即备份」留档，或在设置中开启后台自动备份。",
             ),
             Some(EmptyReason::EmptyStarred) => {
                 ("暂无收藏快照", "在列表中点击星标即可收藏关键节点。")
@@ -177,13 +177,18 @@ pub(super) fn render(
                         .h(px(56.0))
                         .border_b_1()
                         .border_color(p.border_subtle)
+                        .when(idx == 0, |d| d.rounded_tl(px(7.0)).rounded_tr(px(7.0)))
                         .bg(if is_selected {
                             p.accent_soft
                         } else {
                             gpui_kit::transparent_black()
                         })
                         .hover(move |s| {
-                            s.bg(p.surface_hover)
+                            s.bg(if is_selected {
+                                p.active_cell_hover
+                            } else {
+                                p.surface_hover
+                            })
                         })
                         .flex()
                         .items_center()

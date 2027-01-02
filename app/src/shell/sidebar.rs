@@ -52,11 +52,15 @@ impl AppShell {
             }));
 
         if compact {
-            el = el.justify_center().size(px(34.0)).child(icon(
-                module.icon(),
-                15.0,
-                if active { p.accent_ink } else { p.muted },
-            ));
+            el = el
+                .justify_center()
+                .size(px(34.0))
+                .tooltip(move |w, cx| simple_tooltip(module.title(), w, cx))
+                .child(icon(
+                    module.icon(),
+                    15.0,
+                    if active { p.accent_ink } else { p.muted },
+                ));
         } else {
             el = el
                 .h(px(36.0))
@@ -157,7 +161,14 @@ impl AppShell {
                         .rounded_md()
                         .flex()
                         .items_center()
-                        .justify_center();
+                        .justify_center()
+                        .tooltip(move |w, cx| {
+                            simple_tooltip(
+                                if connected { "游戏运行中" } else { "开始游戏" },
+                                w,
+                                cx,
+                            )
+                        });
                     if connected {
                         btn = btn
                             .bg(p.green_soft)
@@ -170,7 +181,7 @@ impl AppShell {
                             .border_1()
                             .border_color(rgba(0x00000000))
                             .track_focus(&self.start_game_focus)
-                            .focus(|s| s.border_color(p.primary_fg))
+                            .focus_visible(|s| s.border_color(p.primary_fg))
                             .hover(|s| s.bg(p.accent_hover))
                             .on_click(cx.listener(|this, _, _, cx| this.start_game(cx)))
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -195,7 +206,8 @@ impl AppShell {
                         .border_1()
                         .border_color(rgba(0x00000000))
                         .track_focus(&self.launch_switcher_focus)
-                        .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
+                        .focus_visible(|s| s.border_color(p.accent_ink))
+                        .tooltip(|w, cx| simple_tooltip("切换启动方式", w, cx))
                         .hover(|s| s.bg(p.sidebar_accent))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_launch_modal(cx);
@@ -248,7 +260,7 @@ impl AppShell {
                             .border_1()
                             .border_color(rgba(0x00000000))
                             .track_focus(&self.launch_switcher_focus)
-                            .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
+                            .focus_visible(|s| s.border_color(p.accent_ink))
                             .hover(|s| s.bg(p.surface_hover))
                             .active(|s| s.bg(p.surface_active))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -328,7 +340,7 @@ impl AppShell {
                                 .border_1()
                                 .border_color(rgba(0x00000000))
                                 .track_focus(&self.start_game_focus)
-                                .focus(|s| s.border_color(p.primary_fg))
+                                .focus_visible(|s| s.border_color(p.primary_fg))
                                 .hover(|s| s.bg(p.accent_hover))
                                 .active(|s| s.bg(p.accent_active))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -389,6 +401,8 @@ impl AppShell {
             .id("settings-btn")
             .size(px(28.))
             .rounded(px(6.0))
+            .border_1()
+            .border_color(rgba(0x00000000))
             .flex()
             .items_center()
             .justify_center()
@@ -402,7 +416,7 @@ impl AppShell {
                 }
             }))
             .hover(|s| s.bg(p.surface_hover))
-            .focus(|s| s.bg(p.surface_hover).border_color(p.border_strong))
+            .focus_visible(|s| s.border_color(p.accent_ink))
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.show_settings_modal {
                     this.close_settings(cx);
@@ -579,17 +593,7 @@ impl AppShell {
             .font_weight(FontWeight::NORMAL)
             .text_color(if only { p.accent_ink } else { p.text_secondary })
             .track_focus(&self.trainer_actions_focus[0])
-            .focus(move |s| {
-                if only {
-                    s.border_color(p.accent_ink)
-                        .bg(p.accent_soft)
-                        .text_color(p.accent_ink)
-                } else {
-                    s.border_color(p.accent_ink)
-                        .bg(p.surface_hover)
-                        .text_color(p.text)
-                }
-            })
+            .focus_visible(|s| s.border_color(p.accent_ink))
             .tooltip(|w, cx| simple_tooltip("仅看已开启", w, cx))
             .on_hover(cx.listener(|this, hovered, _, cx| {
                 if this.trainer_filter_hovered != *hovered {
@@ -597,7 +601,13 @@ impl AppShell {
                     cx.notify();
                 }
             }))
-            .when(!only, |d| d.hover(|s| s.bg(p.surface_hover)))
+            .hover(move |s| {
+                s.bg(if only {
+                    p.active_cell_hover
+                } else {
+                    p.surface_hover
+                })
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 window.focus(&this.trainer_actions_focus[0], cx);
                 this.trainer_view.active_only = !this.trainer_view.active_only;

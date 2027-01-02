@@ -84,6 +84,7 @@ impl Default for TrainerMemory {
                 LIGHT_MODE,
                 SENTRY_TORCH_REVEAL,
                 BUFF_DURATION_MULT,
+                FORCE_FAST_TRAVEL,
             ]
             .map(|f| f.0)
             .into(),
@@ -410,6 +411,8 @@ mod tests {
         assert_eq!(loaded.last(OUTGOING_DAMAGE_MULT), Some(5.));
         assert!(loaded.enabled(NO_RUNE_LOSS));
         assert!(loaded.enabled(BUFF_DURATION_MULT));
+        assert!(loaded.remembers(FORCE_FAST_TRAVEL));
+        assert!(TrainerMemory::default().remembers(FORCE_FAST_TRAVEL));
         let mut t = TelemetrySnapshot::default();
         loaded.project(&mut t, true);
         assert_eq!(

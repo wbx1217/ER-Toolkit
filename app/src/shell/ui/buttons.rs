@@ -87,7 +87,7 @@ fn action_btn_inner(
             let action_key = std::rc::Rc::clone(&action);
             el = el
                 .track_focus(&focus)
-                .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+                .focus_visible(|s| s.border_color(p.accent_ink))
                 .hover(|s| s.bg(p.surface_hover).border_color(p.border_strong))
                 .active(|s| s.bg(p.surface_active))
                 .on_click(move |_, window, cx| {
@@ -208,7 +208,7 @@ fn row_action_btn_inner(
             let focus_click = focus.clone();
             el = el
                 .track_focus(&focus)
-                .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+                .focus_visible(|s| s.border_color(p.accent_ink))
                 .hover(|s| s.bg(p.surface_hover).border_color(p.border_strong))
                 .active(|s| s.bg(p.surface_active))
                 .on_click(move |_, window, cx| {
@@ -315,7 +315,7 @@ fn step_btn_inner(
             let focus_click = focus.clone();
             el = el
                 .track_focus(&focus)
-                .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+                .focus_visible(|s| s.border_color(p.accent_ink))
                 .hover(|s| s.bg(p.surface_hover).border_color(p.border_strong))
                 .active(|s| s.bg(p.surface_active))
                 .on_click(move |_, window, cx| {
@@ -411,14 +411,7 @@ fn toggle_action_btn_inner(
             let focus_click = focus.clone();
             el = el
                 .track_focus(&focus)
-                .focus(move |s| {
-                    s.bg(if active {
-                        p.accent_hover
-                    } else {
-                        p.surface_hover
-                    })
-                    .border_color(p.accent_ink)
-                })
+                .focus_visible(|s| s.border_color(p.accent_ink))
                 .hover(move |s| {
                     s.bg(if active {
                         p.accent_hover
@@ -608,7 +601,7 @@ pub fn topbar_btn(
         let key_focus = focus.clone();
         el = el
             .track_focus(focus)
-            .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+            .focus_visible(|s| s.border_color(p.accent_ink))
             .hover(|s| s.bg(p.surface_hover).border_color(p.border_strong))
             .active(|s| s.bg(p.surface_active))
             .on_click(move |_, window, cx| {
@@ -667,7 +660,7 @@ pub fn topbar_icon_btn(
         let key_focus = focus.clone();
         el = el
             .track_focus(focus)
-            .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+            .focus_visible(|s| s.border_color(p.accent_ink))
             .hover(|s| s.bg(p.surface_hover).border_color(p.border_strong))
             .active(|s| s.bg(p.surface_active))
             .on_click(move |_, window, cx| {
@@ -796,7 +789,7 @@ pub fn dialog_btn(
         .text_color(colors.fg)
         .child(label.into());
     if enabled {
-        el = el.focus(move |s| s.bg(hover_bg).border_color(focus_border));
+        el = el.focus_visible(move |s| s.border_color(focus_border));
         let on_click = std::rc::Rc::clone(&handler);
         let on_key = std::rc::Rc::clone(&handler);
         el = el

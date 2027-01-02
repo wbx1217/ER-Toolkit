@@ -263,7 +263,7 @@ fn render_journal(
                     .child("未解析到有效角色槽位。"),
             );
         } else {
-            let mut slot_seg = segmented_shell(p);
+            let mut slot_seg = segmented_shell(p).flex_wrap();
             for (idx, ch) in details.characters.iter().enumerate() {
                 let cb_ch = Rc::clone(&cb);
                 let label = if ch.name.trim().is_empty() {

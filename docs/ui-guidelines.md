@@ -9,6 +9,7 @@
 | 按键优先级、录制、搜索、Esc | `keybindings.rs` 的 `dispatch`。录制和配置共用 [hotkeys.rs](../app/src/hotkeys.rs) 的按键表 |
 | 页面、设置、弹窗按键 | `keybindings/{pages,settings,dialogs}.rs`。已处理用 `Break(Consume)`，交给原生控件用 `Break(Propagate)`，继续分发用 `Continue(())` |
 | 焦点与动作 | `trainer.rs`、`items.rs`、`bosses.rs`、`saves_ops.rs`、`settings.rs`、`dialog_focus.rs`、`hud_controls.rs` |
+| 游戏修改卡片 | [页面入口](../app/src/panels/trainer.rs)统一排序、筛选和布局。[卡片目录](../app/src/panels/trainer/)中，战斗与探索查 `combat.rs`，角色查 `stats.rs`，拾取查 `pickup.rs`，照明与时间查 `world.rs`，传送与永久解锁查 `travel.rs` |
 | 主题、按钮、分段与卡片 | `ui/{theme,buttons,segments,cards}.rs`。通用弹窗与提示在 `ui.rs` |
 
 ## 圆角和层级

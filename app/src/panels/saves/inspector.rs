@@ -280,7 +280,7 @@ fn render_detail(
             let lb_focus_key = lightbox_focus.clone();
             thumb_box
                 .track_focus(lightbox_focus)
-                .focus(|s| s.border_color(p.accent))
+                .focus_visible(|s| s.border_color(p.accent))
                 .hover(|s| s.border_color(p.accent))
                 .on_click(move |_, window, cx| {
                     window.focus(&lb_focus_click, cx);

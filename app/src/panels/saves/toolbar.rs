@@ -110,7 +110,7 @@ pub(super) fn render(
                     p.border_strong
                 })
                 .track_focus(profile_focus)
-                .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+                .focus_visible(|s| s.border_color(p.accent_ink))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -200,9 +200,7 @@ pub(super) fn render(
                         })
                         .when(recycle_enabled, move |d| {
                             d.track_focus(&recycle_focus_track)
-                                .focus(|s| {
-                                    s.bg(p.surface_hover).border_color(p.accent_ink)
-                                })
+                                .focus_visible(|s| s.border_color(p.accent_ink))
                                 .hover(|s| s.bg(p.surface_hover))
                                 .active(|s| s.bg(p.surface_active))
                                 .on_click(move |_, window, cx| {
@@ -260,9 +258,7 @@ pub(super) fn render(
                             .bg(p.accent)
                             .text_color(p.primary_fg)
                             .track_focus(&backup_focus_track)
-                            .focus(|s| {
-                                s.bg(p.accent_hover).border_color(p.accent_ink)
-                            })
+                            .focus_visible(|s| s.border_color(p.primary_fg))
                             .hover(|s| s.bg(p.accent_hover))
                             .active(|s| s.bg(p.accent_active))
                             .on_click(move |_, window, cx| {
@@ -327,6 +323,8 @@ pub(super) fn render(
                         .items_center()
                         .gap_1()
                         .rounded_md()
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
                         .h(px(32.))
                         .px_3()
                         .text_size(px(type_scale::CONTROL))
@@ -336,7 +334,7 @@ pub(super) fn render(
                         .when(n == 0 || busy, |d| d.opacity(0.45))
                         .when(n > 0 && !busy, move |d| {
                             d.track_focus(&clear_focus_track)
-                                .focus(|s| s.bg(p.danger_soft))
+                                .focus_visible(|s| s.border_color(p.red))
                                 .hover(|s| s.bg(p.danger_soft))
                                 .on_click(move |_, window, cx| {
                                     window.focus(&clear_focus_click, cx);
@@ -377,7 +375,7 @@ fn profile_dropdown(
     let mut menu = menu_surface(p)
         .id("save-profile-menu")
         .absolute()
-        .top(px(30.0))
+        .top(px(38.0))
         .left_0()
         .w(px(260.0))
         .occlude()
@@ -422,7 +420,13 @@ fn profile_dropdown(
                     } else {
                         gpui_kit::transparent_black()
                     })
-                    .hover(|s| s.text_color(p.text))
+                    .hover(move |s| {
+                        s.bg(if selected {
+                            p.active_cell_hover
+                        } else {
+                            p.surface_hover
+                        })
+                    })
                     .flex()
                     .items_center()
                     .justify_between()

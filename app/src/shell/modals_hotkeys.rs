@@ -138,7 +138,7 @@ impl AppShell {
                     .rounded_sm()
                     .border_1()
                     .border_color(rgba(0x00000000))
-                    .focus(|s| s.bg(p.surface_hover).border_color(p.accent_ink))
+                    .focus_visible(|s| s.border_color(p.accent_ink))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -251,7 +251,8 @@ impl AppShell {
                             .cleanable(true),
                     ),
             )
-            .child(
+            .child({
+                let bound_only = self.bound_only;
                 div()
                     .id("bound-only")
                     .track_focus(&self.settings_hotkey_bound_only_focus)
@@ -262,20 +263,26 @@ impl AppShell {
                     .border_1()
                     .border_color(rgba(0x00000000))
                     .text_size(px(type_scale::CONTROL))
-                    .text_color(if self.bound_only {
+                    .text_color(if bound_only {
                         p.accent
                     } else {
                         p.text_secondary
                     })
-                    .when(self.bound_only, |d| d.bg(p.accent_soft))
-                    .hover(|d| d.bg(p.surface_hover))
-                    .focus(|d| d.bg(p.surface_hover).border_color(p.accent_ink))
+                    .when(bound_only, |d| d.bg(p.accent_soft))
+                    .hover(move |d| {
+                        d.bg(if bound_only {
+                            p.active_cell_hover
+                        } else {
+                            p.surface_hover
+                        })
+                    })
+                    .focus_visible(|d| d.border_color(p.accent_ink))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&bound_only_focus, cx);
                         this.toggle_bound_only_filter(cx);
                     }))
-                    .child("仅看已绑定"),
-            );
+                    .child("仅看已绑定")
+            });
 
         let mut list = div().flex().flex_col();
         let mut total_shown = 0usize;
@@ -390,9 +397,7 @@ impl AppShell {
                                             p.muted
                                         })
                                         .hover(|s| s.border_color(p.accent))
-                                        .focus(|s| {
-                                            s.bg(p.surface_hover).border_color(p.accent_ink)
-                                        })
+                                        .focus_visible(|s| s.border_color(p.accent_ink))
                                         .on_click(move |_, window, cx| {
                                             window.focus(&bind_click_focus, cx);
                                             ent_cap.update(cx, |this, cx| {
@@ -420,10 +425,7 @@ impl AppShell {
                                                 super::ui::simple_tooltip("清除绑定", w, cx)
                                             })
                                             .hover(|s| s.bg(p.surface_active))
-                                            .focus(|s| {
-                                                s.bg(p.surface_hover)
-                                                    .border_color(p.accent_ink)
-                                            })
+                                            .focus_visible(|s| s.border_color(p.accent_ink))
                                             .on_click(move |_, window, cx| {
                                                 ent_clr.update(cx, |this, cx| {
                                                     this.clear_hotkey_binding(action, cx);
