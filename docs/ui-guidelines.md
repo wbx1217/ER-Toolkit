@@ -1,5 +1,16 @@
 # GPUI 实现指南
 
+## 从哪里改
+
+以下路径相对 [app/src/shell](../app/src/shell/)。页面外观先查 [panels](../app/src/panels/)，交互和跨页状态查下表。
+
+| 任务 | 入口 |
+| --- | --- |
+| 按键优先级、录制、搜索、Esc | `keybindings.rs` 的 `dispatch`。录制和配置共用 [hotkeys.rs](../app/src/hotkeys.rs) 的按键表 |
+| 页面、设置、弹窗按键 | `keybindings/{pages,settings,dialogs}.rs`。已处理用 `Break(Consume)`，交给原生控件用 `Break(Propagate)`，继续分发用 `Continue(())` |
+| 焦点与动作 | `trainer.rs`、`items.rs`、`bosses.rs`、`saves_ops.rs`、`settings.rs`、`dialog_focus.rs`、`hud_controls.rs` |
+| 主题、按钮、分段与卡片 | `ui/{theme,buttons,segments,cards}.rs`。通用弹窗与提示在 `ui.rs` |
+
 ## 圆角和层级
 
 `overflow_hidden()` 使用矩形遮罩。子元素填充早于外框绘制，悬停背景会露出四角。贴边子项须显式设置内圆角。

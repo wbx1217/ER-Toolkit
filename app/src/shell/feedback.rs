@@ -396,22 +396,26 @@ mod tests {
             deadline: None,
             paused: None,
         };
-        let mut f = Feedback::default();
-        f.messages = vec![
-            message(1, Action::None, ToastTone::Success),
-            message(2, Action::None, ToastTone::Success),
-            message(3, Action::Close, ToastTone::Error),
-            message(4, Action::None, ToastTone::Success),
-            message(5, Action::None, ToastTone::Info),
-        ];
+        let f = Feedback {
+            messages: vec![
+                message(1, Action::None, ToastTone::Success),
+                message(2, Action::None, ToastTone::Success),
+                message(3, Action::Close, ToastTone::Error),
+                message(4, Action::None, ToastTone::Success),
+                message(5, Action::None, ToastTone::Info),
+            ],
+            ..Feedback::default()
+        };
         assert_eq!(f.visible_indices(3), vec![2, 3, 4]);
         assert_eq!(f.visible_indices(1), vec![2]);
         assert!(f.visible_indices(0).is_empty());
 
-        let mut recent = Feedback::default();
-        recent.messages = (1..=4)
-            .map(|id| message(id, Action::None, ToastTone::Success))
-            .collect();
+        let recent = Feedback {
+            messages: (1..=4)
+                .map(|id| message(id, Action::None, ToastTone::Success))
+                .collect(),
+            ..Feedback::default()
+        };
         assert_eq!(recent.visible_indices(3), vec![1, 2, 3]);
     }
 }

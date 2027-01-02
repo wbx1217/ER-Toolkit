@@ -174,10 +174,8 @@ impl<T: TrainerTransport> TrainerService<T> {
             if night && !spec.night {
                 return Err(TrainerError::InvalidInput("夜间挑战目标无效"));
             }
-            if rematch {
-                if spec.writes.last() != Some(&(boss, false)) {
-                    return Err(TrainerError::InvalidInput("重战配置无效"));
-                }
+            if rematch && spec.writes.last() != Some(&(boss, false)) {
+                return Err(TrainerError::InvalidInput("重战配置无效"));
             }
             return self.send_write(HookRequest::SessionAction {
                 session_id,

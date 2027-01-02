@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 er-hud-link = { path = "../crates/er-hud-link" }
 async-channel = "2.5"
-blake3 = "1"
 er-protocol = { path = "../crates/er-protocol" }
 er-trainer-core = { path = "../crates/er-trainer-core" }
 gracevault-core = { path = "../../ER-Save/gracevault-core" }

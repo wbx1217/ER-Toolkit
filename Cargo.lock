@@ -1775,7 +1775,6 @@ name = "er-trainer-core"
 version = "0.1.0"
 dependencies = [
  "er-protocol",
- "serde",
  "serde_json",
  "thiserror 2.0.27",
  "windows-sys 0.61.2",
@@ -1786,7 +1785,6 @@ name = "er_toolkit"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "blake3",
  "chrono",
  "er-hud-link",
  "er-protocol",

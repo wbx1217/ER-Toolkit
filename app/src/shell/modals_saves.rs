@@ -11,7 +11,7 @@ use crate::hotkeys::HotkeyAction;
 use super::AppShell;
 use super::saves_ops::{INTERVAL_OPTIONS, KEEP_OPTIONS};
 use super::ui::{
-    DialogTone, ModalSize, Palette, action_btn_focus, checkbox_mark, control_row, dialog_btn, icon,
+    DialogTone, ModalSize, ModalSpec, Palette, action_btn_focus, checkbox_mark, control_row, dialog_btn, icon,
     modal_footer, seg_item_focus, segmented_shell, setting_row, setting_row_interactive,
 };
 
@@ -551,11 +551,12 @@ impl AppShell {
             );
 
         self.modal_backdrop(
-            "close-confirm-modal",
-            ModalSize::Compact,
-            IconName::Info,
-            p.accent,
-            "关闭窗口",
+            ModalSpec::new(
+                "close-confirm-modal",
+                ModalSize::Compact,
+                IconName::Info,
+                "关闭窗口",
+            ),
             body,
             p,
             |this, _| this.desktop.show_close_confirm_modal = false,

@@ -99,14 +99,29 @@ pub enum BossFilterUpdate {
 
 const MIN_NAME_W: f32 = 150.0;
 
+pub struct BossFocus {
+    pub status: [FocusHandle; 3],
+    pub region: [FocusHandle; 8],
+    pub region_toggle: FocusHandle,
+    pub refresh: FocusHandle,
+}
+
+impl BossFocus {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            status: std::array::from_fn(|_| cx.focus_handle()),
+            region: std::array::from_fn(|_| cx.focus_handle()),
+            region_toggle: cx.focus_handle(),
+            refresh: cx.focus_handle(),
+        }
+    }
+}
+
 pub fn render(
     snap: &ClientSnapshot,
     view: &BossViewState,
     client: &TrainerClient,
-    status_focus: &[FocusHandle; 3],
-    region_focus: &[FocusHandle; 8],
-    region_toggle_focus: &FocusHandle,
-    refresh_focus: &FocusHandle,
+    focus: &BossFocus,
     main_w: f32,
     p: Palette,
     on_update: impl Fn(BossFilterUpdate, &mut App) + 'static + Clone,
@@ -140,7 +155,7 @@ pub fn render(
             view.status == st,
             true,
             p,
-            &status_focus[idx],
+            &focus.status[idx],
             move |cx| {
                 cb(BossFilterUpdate::Status(st), cx);
             },
@@ -153,7 +168,7 @@ pub fn render(
     };
     let active_region = view.region.is_some();
     let cb_reg_toggle = on_update.clone();
-    let reg_toggle_click = region_toggle_focus.clone();
+    let reg_toggle_click = focus.region_toggle.clone();
     let c_refresh = client.clone();
 
     let top_bar = div()
@@ -203,7 +218,7 @@ pub fn render(
                         })
                         .hover(|s| s.bg(if active_region { p.active_cell_hover } else { p.surface_hover }))
                         .active(|s| s.bg(if active_region { p.accent_soft } else { p.track }))
-                        .track_focus(region_toggle_focus)
+                        .track_focus(&focus.region_toggle)
                         .focus_visible(|s| s.border_color(p.accent_ink))
                         .on_click(move |_, window, cx| {
                             window.focus(&reg_toggle_click, cx);
@@ -236,7 +251,7 @@ pub fn render(
                     "刷新状态",
                     in_world && !snap.boss_busy,
                     p,
-                    refresh_focus,
+                    &focus.refresh,
                     move |_| {
                         c_refresh.refresh_bosses();
                     },
@@ -257,7 +272,7 @@ pub fn render(
                             view.region.is_none(),
                             true,
                             p,
-                            &region_focus[0],
+                            &focus.region[0],
                             move |cx| cb(BossFilterUpdate::Region(None), cx),
                         ));
                     }
@@ -269,7 +284,7 @@ pub fn render(
                             view.region == Some(reg),
                             true,
                             p,
-                            &region_focus[idx + 1],
+                            &focus.region[idx + 1],
                             move |cx| cb(BossFilterUpdate::Region(Some(reg)), cx),
                         ));
                     }

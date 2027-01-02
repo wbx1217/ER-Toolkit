@@ -11,7 +11,7 @@ use gracevault_model::{
 };
 
 use crate::shell::{
-    DialogTone, ModalSize, Palette, StateTone, action_btn, dialog_btn, modal_card_backdrop,
+    DialogTone, ModalSize, ModalSpec, Palette, StateTone, action_btn, dialog_btn, modal_card_backdrop,
     modal_footer, seg_item, segmented_shell, state_message,
 };
 
@@ -20,8 +20,7 @@ use super::{ActionCb, SaveAction};
 pub fn render_save_modals(
     state: &AppState,
     empty_count: Option<usize>,
-    lightbox_thumb: Option<Arc<Image>>,
-    lightbox_thumb_failed: bool,
+    (thumbnail, thumbnail_failed): (Option<Arc<Image>>, bool),
     focus: &FocusHandle,
     confirm_focus: &FocusHandle,
     p: Palette,
@@ -43,35 +42,20 @@ pub fn render_save_modals(
     if let Some(lb) = &state.lightbox {
         let rec = state.record(lb.snapshot_id);
         return Some(
-            render_lightbox(rec, lightbox_thumb, lightbox_thumb_failed, focus, p, cb)
+            render_lightbox(rec, thumbnail, thumbnail_failed, focus, p, cb)
                 .into_any_element(),
         );
     }
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 fn overlay_card(
-    id_prefix: &'static str,
-    size: ModalSize,
-    header_icon: IconName,
-    icon_color: Hsla,
-    title: impl Into<SharedString>,
+    spec: ModalSpec,
     body: impl IntoElement,
     p: Palette,
     on_close: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
-    modal_card_backdrop(
-        id_prefix,
-        size,
-        header_icon,
-        icon_color,
-        title,
-        body,
-        None,
-        p,
-        on_close,
-    )
+    modal_card_backdrop(spec, body, None, p, on_close)
 }
 
 fn render_purge(
@@ -132,13 +116,14 @@ fn render_purge(
         );
 
     overlay_card(
-        "save-purge-modal",
-        ModalSize::Compact,
-        IconName::TriangleAlert,
-        p.red,
-        purge
-            .map(|r| format!("彻底删除「{}」？", r.title))
-            .unwrap_or_else(|| "清空回收站？".to_string()),
+        ModalSpec::new(
+            "save-purge-modal",
+            ModalSize::Compact,
+            IconName::TriangleAlert,
+            purge
+                .map(|r| format!("彻底删除「{}」？", r.title))
+                .unwrap_or_else(|| "清空回收站？".to_string()),
+        ),
         body,
         p,
         move |cx| cb_close(SaveAction::CancelPurge, cx),
@@ -204,11 +189,12 @@ fn render_export_confirm(
         );
 
     overlay_card(
-        "save-export-modal",
-        ModalSize::Compact,
-        IconName::Download,
-        p.accent,
-        format!("覆盖「{}」？", exp.filename),
+        ModalSpec::new(
+            "save-export-modal",
+            ModalSize::Compact,
+            IconName::Download,
+            format!("覆盖「{}」？", exp.filename),
+        ),
         body,
         p,
         move |cx| cb_close(SaveAction::CancelExportOverwrite, cx),
@@ -393,11 +379,12 @@ fn render_journal(
     }
 
     overlay_card(
-        "save-journal-modal",
-        ModalSize::Standard,
-        IconName::BookOpen,
-        p.accent,
-        "角色详情",
+        ModalSpec::new(
+            "save-journal-modal",
+            ModalSize::Standard,
+            IconName::BookOpen,
+            "角色详情",
+        ),
         div()
             .flex()
             .flex_col()
@@ -502,11 +489,12 @@ fn render_lightbox(
         );
 
     overlay_card(
-        "save-lightbox-modal",
-        ModalSize::Large,
-        IconName::Image,
-        p.accent,
-        "截图预览",
+        ModalSpec::new(
+            "save-lightbox-modal",
+            ModalSize::Large,
+            IconName::Image,
+            "截图预览",
+        ),
         div()
             .flex()
             .flex_col()

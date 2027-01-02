@@ -222,15 +222,7 @@ pub(super) fn render(
                                     }
                                 })
                         })
-                        .child(icon(
-                            IconName::Trash,
-                            14.0,
-                            if recycle_enabled {
-                                p.muted
-                            } else {
-                                p.muted
-                            },
-                        ))
+                        .child(icon(IconName::Trash, 14.0, p.muted))
                         .child(format!("回收站 {recycle_n}")),
                 )
                 .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))

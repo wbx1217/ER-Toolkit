@@ -5,7 +5,6 @@ edition = "2024"
 
 [dependencies]
 er-protocol = { path = "../er-protocol" }
-serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 
 [dev-dependencies]

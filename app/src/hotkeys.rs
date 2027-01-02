@@ -137,7 +137,14 @@ pub struct ParsedBinding {
     pub canonical: String,
     pub mods: u32,
     pub vk: u32,
-    pub bare_safe: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct BindingModifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
 }
 
 pub fn parse_binding(raw: &str) -> Result<ParsedBinding, String> {
@@ -145,37 +152,44 @@ pub fn parse_binding(raw: &str) -> Result<ParsedBinding, String> {
     if trimmed.is_empty() {
         return Err("快捷键不能为空".to_string());
     }
-    let mut ctrl = false;
-    let mut alt = false;
-    let mut shift = false;
-    let mut win = false;
-    let mut key: Option<(&'static str, String, u32, bool)> = None;
-
-    for part in trimmed.split('+') {
-        let tok = part.trim();
-        if tok.is_empty() {
-            continue;
-        }
+    let mut modifiers = BindingModifiers::default();
+    let mut key = None;
+    for tok in trimmed.split('+').map(str::trim).filter(|s| !s.is_empty()) {
         let lower = tok.to_ascii_lowercase();
         match lower.as_str() {
-            "ctrl" | "control" => ctrl = true,
-            "alt" => alt = true,
-            "shift" => shift = true,
-            "win" | "super" | "meta" => win = true,
-            _ => {
+            "ctrl" | "control" => modifiers.ctrl = true,
+            "alt" => modifiers.alt = true,
+            "shift" => modifiers.shift = true,
+            "win" | "super" | "meta" => modifiers.win = true,
+            token => {
                 if key.is_some() {
                     return Err(format!("无效的快捷键组合：{trimmed}"));
                 }
-                let parsed =
-                    parse_key_token(&lower).ok_or_else(|| format!("不支持该按键：{tok}"))?;
-                key = Some(parsed);
+                let name = match token {
+                    "ins" => "insert",
+                    "del" => "delete",
+                    "pgup" => "pageup",
+                    "pgdn" => "pagedown",
+                    other => other,
+                };
+                key = Some(parse_key_token(name).ok_or_else(|| format!("不支持该按键：{tok}"))?);
             }
         }
     }
+    let key = key.ok_or_else(|| "请按下有效按键（不能只有修饰键）".to_string())?;
+    finish_binding(key, modifiers)
+}
 
-    let Some((_, key_name, vk, bare_safe)) = key else {
-        return Err("请按下有效按键（不能只有修饰键）".to_string());
-    };
+pub(crate) fn captured_binding(key: &str, modifiers: BindingModifiers) -> Result<String, String> {
+    let token = parse_key_token(&key.trim().to_ascii_lowercase())
+        .ok_or_else(|| format!("不支持该按键：{key}"))?;
+    finish_binding(token, modifiers).map(|binding| binding.canonical)
+}
+
+fn finish_binding(
+    (key_name, vk, bare_safe): (String, u32, bool),
+    BindingModifiers { ctrl, alt, shift, win }: BindingModifiers,
+) -> Result<ParsedBinding, String> {
     if !bare_safe && !(ctrl || alt || shift || win) {
         return Err("字母和主键盘数字请搭配 Ctrl / Alt / Shift 使用".to_string());
     }
@@ -203,16 +217,15 @@ pub fn parse_binding(raw: &str) -> Result<ParsedBinding, String> {
         canonical: parts.join("+"),
         mods,
         vk,
-        bare_safe,
     })
 }
 
-fn parse_key_token(lower: &str) -> Option<(&'static str, String, u32, bool)> {
+fn parse_key_token(lower: &str) -> Option<(String, u32, bool)> {
     if let Some(rest) = lower.strip_prefix('f')
         && let Ok(n) = rest.parse::<u32>()
         && (1..=12).contains(&n)
     {
-        return Some(("fn", format!("F{n}"), 0x6F + n, true));
+        return Some((format!("F{n}"), 0x6F + n, true));
     }
     if let Some(rest) = lower
         .strip_prefix("numpad")
@@ -222,33 +235,33 @@ fn parse_key_token(lower: &str) -> Option<(&'static str, String, u32, bool)> {
         && rest.as_bytes()[0].is_ascii_digit()
     {
         let n = (rest.as_bytes()[0] - b'0') as u32;
-        return Some(("num", format!("Num{n}"), 0x60 + n, true));
+        return Some((format!("Num{n}"), 0x60 + n, true));
     }
     if lower.len() == 1 {
         let ch = lower.as_bytes()[0];
         if ch.is_ascii_lowercase() {
             let up = ch.to_ascii_uppercase();
-            return Some(("alpha", (up as char).to_string(), u32::from(up), false));
+            return Some(((up as char).to_string(), u32::from(up), false));
         }
         if ch.is_ascii_digit() {
-            return Some(("digit", (ch as char).to_string(), u32::from(ch), false));
+            return Some(((ch as char).to_string(), u32::from(ch), false));
         }
     }
     match lower {
-        "home" => Some(("nav", "Home".into(), 0x24, true)),
-        "end" => Some(("nav", "End".into(), 0x23, true)),
-        "insert" | "ins" => Some(("nav", "Insert".into(), 0x2D, true)),
-        "delete" | "del" => Some(("nav", "Delete".into(), 0x2E, true)),
-        "pageup" | "pgup" => Some(("nav", "PageUp".into(), 0x21, true)),
-        "pagedown" | "pgdn" => Some(("nav", "PageDown".into(), 0x22, true)),
-        "backspace" => Some(("edit", "Backspace".into(), 0x08, false)),
-        "space" => Some(("edit", "Space".into(), 0x20, false)),
-        "tab" => Some(("edit", "Tab".into(), 0x09, false)),
-        "enter" | "return" => Some(("edit", "Enter".into(), 0x0D, false)),
-        "up" | "arrowup" => Some(("arrow", "Up".into(), 0x26, false)),
-        "down" | "arrowdown" => Some(("arrow", "Down".into(), 0x28, false)),
-        "left" | "arrowleft" => Some(("arrow", "Left".into(), 0x25, false)),
-        "right" | "arrowright" => Some(("arrow", "Right".into(), 0x27, false)),
+        "home" => Some(("Home".into(), 0x24, true)),
+        "end" => Some(("End".into(), 0x23, true)),
+        "insert" => Some(("Insert".into(), 0x2D, true)),
+        "delete" => Some(("Delete".into(), 0x2E, true)),
+        "pageup" => Some(("PageUp".into(), 0x21, true)),
+        "pagedown" => Some(("PageDown".into(), 0x22, true)),
+        "backspace" => Some(("Backspace".into(), 0x08, false)),
+        "space" => Some(("Space".into(), 0x20, false)),
+        "tab" => Some(("Tab".into(), 0x09, false)),
+        "enter" | "return" => Some(("Enter".into(), 0x0D, false)),
+        "up" | "arrowup" => Some(("Up".into(), 0x26, false)),
+        "down" | "arrowdown" => Some(("Down".into(), 0x28, false)),
+        "left" | "arrowleft" => Some(("Left".into(), 0x25, false)),
+        "right" | "arrowright" => Some(("Right".into(), 0x27, false)),
         _ => None,
     }
 }

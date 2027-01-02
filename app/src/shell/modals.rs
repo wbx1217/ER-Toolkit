@@ -13,21 +13,16 @@ use gracevault_core::desktop::CloseBehavior;
 use crate::launcher::{self, LaunchMode};
 
 use super::ui::{
-    DialogTone, ModalSize, Palette, action_btn_focus, checkbox_mark, control_row, dialog_btn, icon,
+    DialogTone, ModalSize, ModalSpec, Palette, action_btn_focus, checkbox_mark, control_row, dialog_btn, icon,
     icon_button, modal_card_backdrop, modal_footer, seg_item_focus, seg_tab_focus,
     segmented_shell, setting_row, setting_row_interactive, settings_section, simple_tooltip,
 };
 use super::{AppShell, ModuleId, SettingsTab};
 
 impl AppShell {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn modal_backdrop(
         &self,
-        id_prefix: &'static str,
-        size: ModalSize,
-        header_icon: IconName,
-        icon_color: Hsla,
-        title: impl Into<SharedString>,
+        spec: ModalSpec,
         body: impl IntoElement,
         p: Palette,
         on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
@@ -35,11 +30,7 @@ impl AppShell {
     ) -> impl IntoElement {
         let ent = cx.entity().clone();
         modal_card_backdrop(
-            id_prefix,
-            size,
-            header_icon,
-            icon_color,
-            title,
+            spec,
             body,
             Some(self.modal_seq),
             p,
@@ -175,11 +166,12 @@ impl AppShell {
             );
 
         self.modal_backdrop(
-            "launch-modal",
-            ModalSize::Standard,
-            IconName::Gamepad2,
-            p.text_secondary,
-            "启动与切换游戏",
+            ModalSpec::new(
+                "launch-modal",
+                ModalSize::Standard,
+                IconName::Gamepad2,
+                "启动与切换游戏",
+            ),
             body,
             p,
             |this, _| this.show_launch_modal = false,
@@ -1045,11 +1037,12 @@ impl AppShell {
             );
 
         self.modal_backdrop(
-            "night-boss-modal",
-            ModalSize::Compact,
-            IconName::Moon,
-            p.night_badge,
-            "需要夜晚时间",
+            ModalSpec::new(
+                "night-boss-modal",
+                ModalSize::Compact,
+                IconName::Moon,
+                "需要夜晚时间",
+            ),
             body,
             p,
             |this, _| this.pending_night_boss = None,

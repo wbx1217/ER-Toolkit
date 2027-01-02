@@ -8,7 +8,7 @@ use gpui_kit::*;
 use crate::config::HUD_LAYOUT_FIELDS;
 
 use super::ui::{
-    DialogTone, ModalSize, Palette, action_btn_focus, check_chip_focus, dialog_btn, modal_footer,
+    DialogTone, ModalSize, ModalSpec, Palette, action_btn_focus, check_chip_focus, dialog_btn, modal_footer,
     row_action_btn_focus, seg_item_focus, segmented_shell, step_btn_focus, toggle_action_btn_focus,
     toggle_chip_focus,
 };
@@ -200,11 +200,12 @@ impl AppShell {
             );
 
         self.modal_backdrop(
-            "mini-cfg-modal",
-            ModalSize::Standard,
-            IconName::Settings,
-            p.accent,
-            "自定义迷你窗功能",
+            ModalSpec::new(
+                "mini-cfg-modal",
+                ModalSize::Standard,
+                IconName::Settings,
+                "自定义迷你窗功能",
+            ),
             body,
             p,
             |this, _| this.show_mini_cfg_modal = false,
@@ -358,11 +359,12 @@ impl AppShell {
                     ),
             );
         self.modal_backdrop(
-            "parry-cfg-modal",
-            ModalSize::Compact,
-            IconName::Settings,
-            p.accent,
-            "弹反判定框设置",
+            ModalSpec::new(
+                "parry-cfg-modal",
+                ModalSize::Compact,
+                IconName::Settings,
+                "弹反判定框设置",
+            ),
             body,
             p,
             |this, _| this.show_parry_cfg_modal = false,
@@ -949,11 +951,12 @@ impl AppShell {
             );
 
         self.modal_backdrop(
-            "hud-cfg-modal",
-            ModalSize::Standard,
-            IconName::Settings,
-            p.accent,
-            "敌情面板设置",
+            ModalSpec::new(
+                "hud-cfg-modal",
+                ModalSize::Standard,
+                IconName::Settings,
+                "敌情面板设置",
+            ),
             body,
             p,
             |this, cx| {
