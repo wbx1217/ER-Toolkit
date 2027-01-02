@@ -15,7 +15,7 @@
 
 ## 从请求到回滚
 
-1. [桌面 IPC](../app/src/ipc.rs) 按字段跟踪序列号，连续点击基于待确认值更新。收到应答再提示成功。断连或换角时废弃过期请求。
+1. [桌面 IPC](../app/src/ipc.rs) 按字段跟踪[连续点击](../app/src/ipc/writes.rs)，收到[命令应答](../app/src/ipc/worker/commands.rs)再提示成功。[换角](../app/src/ipc/worker/telemetry.rs)或[断连](../app/src/ipc/worker.rs)时废弃过期请求，断连不代表回滚成功。
 2. 管道只收发消息。主线程 `CSTaskImp` 的 `FrameEnd` 执行队列和连续修改，弹反专用任务在 `ChrIns_PostPhysics`。空闲先检查原子标志，避免锁和内存访问。
 3. 游戏写入前检查 `main_player.is_some()`、游戏数据与会话。跳过已超时的排队请求，已执行的动作不能靠取消撤回。地址解析失败时禁用相关能力，不猜固定地址。
 4. 过图后按需重施持续效果。禁止自动重放发物品、重战、永久解锁等一次性操作。断连还原临时修改，延迟回滚不得跨角色。重战保护例外见 [BOSS-01](PRODUCT-DECISIONS.md#boss-挑战)。
