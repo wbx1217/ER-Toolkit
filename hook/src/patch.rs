@@ -1,7 +1,7 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use eldenring::cs::{ItemLotUtil, WorldChrMan};
+use eldenring::cs::WorldChrMan;
 use er_protocol::BlockWarpTarget;
 use windows::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows::Win32::System::Memory::{
@@ -29,15 +29,10 @@ const ORIG_PARRY_EVAL_BYTES: [u8; 9] = [0xF6, 0x87, 0x15, 0x01, 0x00, 0x00, 0x10
 // 0x200..0x21D ExecActionButton relocated prologue + jmp_via_r11 (29 bytes)
 // 0x240..0x26E ParryEval stub (46 bytes)
 // 0x300..0x330 Landing damage check and two owner addresses
-// 0x380..0x3CB ItemLotUtil::Roll reward suppression stub (75 bytes)
 const DMG_STUB_OFF: usize = 0x100;
 const DMG_OUT_OFF: usize = 0x1F0;
 const DMG_IN_OFF: usize = 0x1F4;
 const PARRY_STUB_OFF: usize = 0x240;
-const REWARD_STUB_OFF: usize = 0x380;
-
-static REWARD_SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
-static REWARD_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 // Verbatim 186-byte DamageMultiplier stub from TarnishedTool.
 const DAMAGE_MULT_STUB: [u8; 186] = [
@@ -695,180 +690,9 @@ pub(crate) fn set_full_frame_parry_hook(
     Ok(())
 }
 
-pub(crate) fn set_reward_suppression_active(active: bool) {
-    REWARD_SUPPRESS_ACTIVE.store(active, Ordering::Release);
-}
-
-#[cfg(test)]
-pub(crate) fn reward_suppression_active() -> bool {
-    REWARD_SUPPRESS_ACTIVE.load(Ordering::Acquire)
-}
-
-fn classify_item_lot_suppression(
-    is_map: bool,
-    ret_addr: usize,
-    is_empty_ret: usize,
-    award_fn: usize,
-    direct_fn: usize,
-) -> bool {
-    if is_empty_ret != 0 && ret_addr == is_empty_ret {
-        return false;
-    }
-    if !is_map {
-        return true;
-    }
-    if award_fn != 0 && ret_addr >= award_fn && ret_addr < award_fn.saturating_add(0x400) {
-        return true;
-    }
-    direct_fn != 0 && ret_addr >= direct_fn && ret_addr < direct_fn.saturating_add(0x350)
-}
-
-extern "C" fn should_suppress_item_lot(util: *const ItemLotUtil, ret_addr: usize) -> u8 {
-    if util.is_null() {
-        return 0;
-    }
-    let Some(addrs) = aob::addresses() else {
-        return 0;
-    };
-    let (item_lot, is_map) = unsafe { ((*util).item_lot, (*util).is_map_item_lot) };
-    let suppress = classify_item_lot_suppression(
-        is_map,
-        ret_addr,
-        addrs.is_item_lot_empty_ret,
-        addrs.award_item_lot_fn,
-        addrs.direct_item_lot_fn,
-    );
-    if suppress {
-        log_line(&format!(
-            "rematch reward suppressed: item_lot={item_lot} is_map={is_map} ret_rva=0x{:X}",
-            ret_addr.wrapping_sub(addrs.module_base)
-        ));
-        1
-    } else {
-        0
-    }
-}
-
-fn build_reward_stub(
-    code_addr: usize,
-    hook_addr: usize,
-    orig_prologue: &[u8; 11],
-    active_flag_addr: usize,
-    callback_addr: usize,
-) -> Option<[u8; 75]> {
-    if orig_prologue[0..4] != [0x48, 0x83, 0xEC, 0x28]
-        || orig_prologue[4..6] != [0x80, 0x3D]
-        || orig_prologue[10] != 0x00
-    {
-        return None;
-    }
-    let orig_disp = i32::from_le_bytes(orig_prologue[6..10].try_into().ok()?);
-    let cmp_target_va = hook_addr.checked_add(11)?.checked_add_signed(orig_disp as isize)?;
-    let new_disp = i32::try_from(cmp_target_va as isize - code_addr.checked_add(0x46)? as isize).ok()?;
-    let ret_rel =
-        i32::try_from(hook_addr.checked_add(11)? as isize - code_addr.checked_add(0x4B)? as isize)
-            .ok()?;
-
-    let mut stub = [0u8; 75];
-    // 0x00: mov rax, active_flag_addr
-    stub[0x00..0x02].copy_from_slice(&[0x48, 0xB8]);
-    stub[0x02..0x0A].copy_from_slice(&(active_flag_addr as u64).to_le_bytes());
-    // 0x0A: cmp byte ptr [rax], 0
-    stub[0x0A..0x0D].copy_from_slice(&[0x80, 0x38, 0x00]);
-    // 0x0D: je run_orig (0x3B - 0x0F = 0x2C)
-    stub[0x0D..0x0F].copy_from_slice(&[0x74, 0x2C]);
-    // 0x0F: mov rax, [rsp] (caller return address)
-    stub[0x0F..0x13].copy_from_slice(&[0x48, 0x8B, 0x04, 0x24]);
-    // 0x13: push rcx, rdx, r8, r9; sub rsp, 0x28 (aligns stack to 16 bytes for call)
-    stub[0x13] = 0x51;
-    stub[0x14] = 0x52;
-    stub[0x15..0x17].copy_from_slice(&[0x41, 0x50]);
-    stub[0x17..0x19].copy_from_slice(&[0x41, 0x51]);
-    stub[0x19..0x1D].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28]);
-    // 0x1D: mov rdx, rax (arg2 = ret_addr; rcx already holds util)
-    stub[0x1D..0x20].copy_from_slice(&[0x48, 0x89, 0xC2]);
-    // 0x20: mov rax, callback_addr; call rax
-    stub[0x20..0x22].copy_from_slice(&[0x48, 0xB8]);
-    stub[0x22..0x2A].copy_from_slice(&(callback_addr as u64).to_le_bytes());
-    stub[0x2A..0x2C].copy_from_slice(&[0xFF, 0xD0]);
-    // 0x2C: add rsp, 0x28; pop r9, r8, rdx, rcx
-    stub[0x2C..0x30].copy_from_slice(&[0x48, 0x83, 0xC4, 0x28]);
-    stub[0x30..0x32].copy_from_slice(&[0x41, 0x59]);
-    stub[0x32..0x34].copy_from_slice(&[0x41, 0x58]);
-    stub[0x34] = 0x5A;
-    stub[0x35] = 0x59;
-    // 0x36: test al, al; je run_orig (0x3B - 0x3A = 0x01); ret
-    stub[0x36..0x38].copy_from_slice(&[0x84, 0xC0]);
-    stub[0x38..0x3A].copy_from_slice(&[0x74, 0x01]);
-    stub[0x3A] = 0xC3;
-    // 0x3B (run_orig): sub rsp, 0x28; cmp byte ptr [rip + new_disp], 0; jmp hook_addr + 11
-    stub[0x3B..0x3F].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28]);
-    stub[0x3F..0x41].copy_from_slice(&[0x80, 0x3D]);
-    stub[0x41..0x45].copy_from_slice(&new_disp.to_le_bytes());
-    stub[0x45] = 0x00;
-    stub[0x46] = 0xE9;
-    stub[0x47..0x4B].copy_from_slice(&ret_rel.to_le_bytes());
-    Some(stub)
-}
-
-pub(crate) fn ensure_reward_hook_installed() -> bool {
-    if REWARD_HOOK_INSTALLED.load(Ordering::Acquire) {
-        return true;
-    }
-    let Some(addrs) = aob::addresses() else {
-        log_line("reward hook: address resolution failed");
-        return false;
-    };
-    let hook_addr = addrs.item_lot_roll;
-    if hook_addr == 0 {
-        log_line("reward hook: ItemLotRoll AOB missing");
-        return false;
-    }
-    let mut orig = [0u8; 11];
-    unsafe {
-        std::ptr::copy_nonoverlapping(hook_addr as *const u8, orig.as_mut_ptr(), 11);
-    }
-    let Some(tramp) = get_or_alloc_trampoline(addrs.module_base, hook_addr) else {
-        log_line("reward hook: failed to allocate near trampoline");
-        return false;
-    };
-    let code_addr = tramp + REWARD_STUB_OFF;
-    let active_flag_addr = std::ptr::addr_of!(REWARD_SUPPRESS_ACTIVE) as usize;
-    let callback_addr = should_suppress_item_lot as *const () as usize;
-    let Some(stub) = build_reward_stub(code_addr, hook_addr, &orig, active_flag_addr, callback_addr)
-    else {
-        log_line(&format!("reward hook: prologue mismatch {orig:02X?}"));
-        return false;
-    };
-    unsafe {
-        std::ptr::copy_nonoverlapping(stub.as_ptr(), code_addr as *mut u8, stub.len());
-        let _ = FlushInstructionCache(
-            GetCurrentProcess(),
-            Some(code_addr as *const c_void),
-            stub.len(),
-        );
-    }
-    let Some(jmp7) = make_jmp_patch(hook_addr, code_addr) else {
-        log_line("reward hook: trampoline out of rel32 range");
-        return false;
-    };
-    let mut patch11 = [0x90u8; 11];
-    patch11[..7].copy_from_slice(&jmp7);
-    if !unsafe { patch_code_bytes(hook_addr, &patch11) } {
-        log_line("reward hook: VirtualProtect failed");
-        return false;
-    }
-    REWARD_HOOK_INSTALLED.store(true, Ordering::Release);
-    log_line(&format!("reward suppression hook installed at 0x{hook_addr:X}"));
-    true
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        build_parry_eval_stub, build_reward_stub, classify_item_lot_suppression,
-        make_parry_eval_patch9, sanitize_damage_mult,
-    };
+    use super::{build_parry_eval_stub, make_parry_eval_patch9, sanitize_damage_mult};
 
     #[test]
     fn sanitizes_non_finite_damage_multipliers() {
@@ -911,76 +735,5 @@ mod tests {
         let entry_rel = i32::from_le_bytes(patch9[1..5].try_into().unwrap()) as isize;
         assert_eq!((hook_addr + 5) as isize + entry_rel, code_addr as isize);
         assert_eq!(&patch9[5..], &[0x90, 0x90, 0x90, 0x90]);
-    }
-
-    #[test]
-    fn reward_stub_relocates_rip_cmp_and_classifies_lots() {
-        let code_addr = 0x1_3FFF_0380usize;
-        let hook_addr = 0x1_4055_8580usize;
-        let flag_va = 0x1_43D6_EAD8usize;
-        let orig_disp = (flag_va as isize - (hook_addr + 11) as isize) as i32;
-        let mut orig = [0u8; 11];
-        orig[0..4].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28]);
-        orig[4..6].copy_from_slice(&[0x80, 0x3D]);
-        orig[6..10].copy_from_slice(&orig_disp.to_le_bytes());
-        orig[10] = 0x00;
-
-        let stub = build_reward_stub(code_addr, hook_addr, &orig, 0x1_4400_0000, 0x1_4400_1000)
-            .expect("reward stub in rel32 range");
-        // Both je instructions target run_orig at 0x3B.
-        assert_eq!(0x0F + stub[0x0E] as usize, 0x3B);
-        assert_eq!(0x3A + stub[0x39] as usize, 0x3B);
-        assert_eq!(stub[0x3A], 0xC3);
-        let relocated_disp = i32::from_le_bytes(stub[0x41..0x45].try_into().unwrap());
-        assert_eq!(
-            (code_addr + 0x46).wrapping_add_signed(relocated_disp as isize),
-            flag_va
-        );
-        let ret_rel = i32::from_le_bytes(stub[0x47..0x4B].try_into().unwrap());
-        assert_eq!(
-            (code_addr + 0x4B).wrapping_add_signed(ret_rel as isize),
-            hook_addr + 11
-        );
-
-        assert!(build_reward_stub(code_addr, hook_addr, &[0u8; 11], 1, 2).is_none());
-
-        let empty_ret = 0x1_4055_BE2E;
-        let award_fn = 0x1_4056_4170;
-        let direct_fn = 0x1_4055_C5B0;
-        let ground_pickup = 0x1_4055_D415;
-        assert!(!classify_item_lot_suppression(
-            false, empty_ret, empty_ret, award_fn, direct_fn
-        ));
-        assert!(!classify_item_lot_suppression(
-            true, empty_ret, empty_ret, award_fn, direct_fn
-        ));
-        assert!(classify_item_lot_suppression(
-            false,
-            ground_pickup,
-            empty_ret,
-            award_fn,
-            direct_fn
-        ));
-        assert!(classify_item_lot_suppression(
-            true,
-            award_fn + 0x42,
-            empty_ret,
-            award_fn,
-            direct_fn
-        ));
-        assert!(classify_item_lot_suppression(
-            true,
-            direct_fn + 0x100,
-            empty_ret,
-            award_fn,
-            direct_fn
-        ));
-        assert!(!classify_item_lot_suppression(
-            true,
-            ground_pickup,
-            empty_ret,
-            award_fn,
-            direct_fn
-        ));
     }
 }

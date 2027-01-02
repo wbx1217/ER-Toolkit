@@ -160,9 +160,7 @@ pub fn handle_request(req: HookRequest, rollback: &mut RollbackManager) -> HookR
                 rollback.rematches.reset_observation();
             }
             if snap.in_world && !rollback.retry_cleanup {
-                rollback
-                    .rematches
-                    .reconcile(snap.session_id, snap.block_id, snap.pos);
+                rollback.rematches.reconcile(snap.session_id, snap.block_id);
             }
             HookResponse::Telemetry(snap)
         }

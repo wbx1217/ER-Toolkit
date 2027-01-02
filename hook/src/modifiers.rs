@@ -334,42 +334,14 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         .as_deref()
         .map(crate::arena::snapshot_player);
     let cur_session = current_session_id();
-    if let Some(ps) = player_state
-        && cur_session != 0
-        && cur_session == rollback.last_session_id
-        && !rollback.retry_cleanup
-    {
-        rollback
-            .rematches
-            .reconcile(cur_session, ps.block_id as i32, ps.pos);
-    }
-    let can_respawn_warp = !rollback.challenge.busy()
-        && rollback.pending_warp.is_none()
-        && rollback.rest_countdown.is_none()
-        && crate::challenge::own_world().is_ok();
-    if let Some(target) = rollback
-        .rematches
-        .tick_world(cur_session, player_state, can_respawn_warp)
-    {
-        if patch::warp_to_block(target, true, rollback) {
-            rollback.rematches.confirm_respawn_warp();
-        } else {
-            rollback.rematches.retry_respawn_warp();
-        }
-    }
-
-    let player_opt = main_player_mut();
-    if let Some(hook) = &rollback.fall_hook {
-        hook.track(player_opt.as_deref().filter(|_| !rollback.retry_cleanup));
-    }
 
     let mut warp_event = None;
     if let Some(pending) = rollback.pending_warp.as_mut() {
         pending.frames_elapsed = pending.frames_elapsed.saturating_add(1);
-        if player_opt.is_none() {
+        if player_state.is_none() {
             pending.saw_loading = true;
         }
-        let landed = pending.saw_loading && player_opt.is_some();
+        let landed = pending.saw_loading && player_state.is_some();
         let timed_out = pending.frames_elapsed >= WARP_HOOK_TIMEOUT_FRAMES;
         if landed || timed_out {
             rollback.challenge.warp_ended(landed);
@@ -381,6 +353,20 @@ pub fn apply_continuous_modifiers(rollback: &mut RollbackManager) {
         if should_restore && rollback.pending_warp.is_none() {
             rollback.rest_countdown = Some(POST_WARP_REST_DELAY_FRAMES);
         }
+    }
+
+    if let Some(ps) = player_state
+        && cur_session != 0
+        && cur_session == rollback.last_session_id
+        && !rollback.retry_cleanup
+    {
+        rollback.rematches.reconcile(cur_session, ps.block_id);
+    }
+    rollback.rematches.tick_world(cur_session, player_state);
+
+    let player_opt = main_player_mut();
+    if let Some(hook) = &rollback.fall_hook {
+        hook.track(player_opt.as_deref().filter(|_| !rollback.retry_cleanup));
     }
 
     if player_opt.is_some()

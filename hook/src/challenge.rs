@@ -230,7 +230,7 @@ fn commit_rematch(flags: &mut impl Flags, plan: &Encounter) -> Outcome {
     commit_dragonlord(flags, plan, live)
 }
 
-pub(crate) fn own_world() -> Outcome {
+fn own_world() -> Outcome {
     let game = unsafe { GameMan::instance() }.map_err(|_| CHANGED)?;
     if game.warp_requested {
         return Err("传送中，请稍后再试");
@@ -275,14 +275,8 @@ fn launch(rb: &mut RollbackManager, p: &mut Pending) -> Outcome {
     if !started {
         return Err("传送准备失败，未修改战斗状态");
     }
-    rb.rematches.disarm_respawn();
     if p.rematch {
-        rb.rematches.begin_rematch(
-            p.session,
-            p.plan.boss,
-            p.plan.target.block_id,
-            Some(p.plan.target.pos),
-        );
+        rb.rematches.begin_rematch(p.session, p.plan.boss);
     }
     p.phase = Phase::Travel;
     Ok(())
@@ -476,10 +470,6 @@ pub fn tick(rb: &mut RollbackManager) {
         }
     };
     if let Some(out) = result {
-        if out.is_ok() {
-            rb.rematches
-                .arm_respawn(p.session, p.plan.boss, p.plan.target);
-        }
         rb.challenge.result = Some(out);
     } else {
         rb.challenge.pending = Some(p);

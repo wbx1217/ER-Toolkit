@@ -176,16 +176,17 @@ impl MainThreadDispatcher {
                 if let Some(player) = ops::main_player_mut() {
                     let session = modifiers::current_session_id();
                     if session != 0 {
-                        let bp = player.block_position;
-                        rollback.rematches.reconcile(
-                            session,
-                            i32::from(player.current_block_id),
-                            [bp.x, bp.y, bp.z],
-                        );
+                        let block = i32::from(player.current_block_id);
+                        modifiers::sync_character(rollback);
+                        rollback.rematches.reconcile(session, block);
                         if rollback.has_continuous_work() {
                             self.has_work.store(true, Ordering::Release);
                         }
+                    } else {
+                        rollback.rematches.reset_observation();
                     }
+                } else {
+                    rollback.rematches.reset_observation();
                 }
             } else {
                 self.idle_reconcile_ticks.store(tick, Ordering::Relaxed);
